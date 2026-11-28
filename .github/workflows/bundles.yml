@@ -1,0 +1,192 @@
+# Makes the FS-UAE Suite bundles (see README.md) when a component has a new release or development
+# build: the check job finds the newest version of each component on GitHub Releases for each
+# channel (suite.py resolve) and compares them with the suite's current bundle of that channel (its
+# Manifest.json); only a changed bundle is made. Then, for each changed channel:
+#
+# - release: the components' newest releases, as a draft GitHub Release v<YY.MM.DD>, to be checked
+#   and published by hand (a newer draft replaces an older one that was not published);
+# - dev: the newest of each component, development builds included, as the files of the rolling
+#   "dev" pre-release (fixed names, FS-UAE-Suite_dev_Windows_x86-64.exe).
+#
+# When it runs: every hour (the components' repositories need no changes for that), by hand (Run
+# workflow, optionally forced), and on a repository_dispatch event of type component-updated, which
+# the components' workflows can send to make it run at once. A push to main makes a new dev bundle
+# (the suite's own files changed), and a pull request makes one as an artifact without publishing.
+
+name: Bundles
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Channel
+        type: choice
+        options: [all, release, dev]
+        default: all
+      force:
+        description: Make the bundles even when no component has changed
+        type: boolean
+        default: false
+  repository_dispatch:
+    types: [component-updated]
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# One run at a time, so that two runs do not both publish (a waiting run then sees the bundle of
+# the first). Pull requests have groups of their own.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.ref) || 'bundles' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Check the components
+    runs-on: ubuntu-24.04
+    # Write access only to see the suite's draft releases (the GitHub API lists drafts only for
+    # tokens that may push); this job does not change anything.
+    permissions:
+      contents: write
+    outputs:
+      channels: ${{ steps.check.outputs.channels }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find the components' versions
+        id: check
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          INPUT_CHANNEL: ${{ inputs.channel || 'all' }}
+          INPUT_FORCE: ${{ inputs.force && 'true' || 'false' }}
+        run: |
+          mkdir -p manifests
+          changed=()
+          for channel in release dev; do
+              if [ "$INPUT_CHANNEL" != all ] && [ "$INPUT_CHANNEL" != "$channel" ]; then
+                  continue
+              fi
+              # A pull request only makes a dev bundle, to try the changes.
+              if [ "$EVENT" = pull_request ] && [ "$channel" != dev ]; then
+                  continue
+              fi
+              force=()
+              if [ "$INPUT_FORCE" = true ]; then
+                  force=(--force)
+              elif [ "$channel" = dev ] && { [ "$EVENT" = push ] || [ "$EVENT" = pull_request ]; }; then
+                  force=(--force)
+              fi
+              python3 suite.py resolve --channel "$channel" --output "manifests/$channel.json" \
+                  "${force[@]}"
+              if [ "$(jq -r .changed "manifests/$channel.json")" = true ]; then
+                  changed+=("$channel")
+              fi
+          done
+          channels="$(printf '%s\n' "${changed[@]}" | jq -R . | jq -sc 'map(select(. != ""))')"
+          echo "Changed: $channels"
+          echo "channels=$channels" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the manifests
+        uses: actions/upload-artifact@v4
+        with:
+          name: manifests
+          path: manifests
+          retention-days: 7
+
+  windows:
+    name: Windows installer (${{ matrix.channel }})
+    needs: check
+    if: needs.check.outputs.channels != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: ${{ fromJSON(needs.check.outputs.channels) }}
+    runs-on: windows-2025
+    env:
+      # Inno Setup 6, as the FS-UAE 3.2.35 installer was made with (6.5.2), pinned by version and
+      # digest and installed for the run, so that it does not depend on the runner image.
+      INNO_SETUP_URL: https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe
+      INNO_SETUP_SHA256: a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          $setup = Join-Path $env:RUNNER_TEMP "innosetup.exe"
+          $dir = Join-Path $env:RUNNER_TEMP "InnoSetup"
+          Invoke-WebRequest -Uri $env:INNO_SETUP_URL -OutFile $setup
+          $hash = (Get-FileHash -Algorithm SHA256 $setup).Hash.ToLower()
+          if ($hash -ne $env:INNO_SETUP_SHA256) { throw "Inno Setup: SHA-256 $hash" }
+          $p = Start-Process -Wait -PassThru -FilePath $setup -ArgumentList `
+              "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/CURRENTUSER", "/DIR=$dir"
+          if ($p.ExitCode -ne 0) { throw "Inno Setup's installer failed ($($p.ExitCode))" }
+          "ISCC=$(Join-Path $dir 'ISCC.exe')" >> $env:GITHUB_ENV
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: manifests
+          path: manifests
+
+      - name: Make the installer
+        shell: bash
+        env:
+          CHANNEL: ${{ matrix.channel }}
+        run: |
+          manifest="manifests/$CHANNEL.json"
+          python suite.py fetch "$manifest" --platform windows --dir "$RUNNER_TEMP/downloads"
+          python suite.py windows "$manifest" --downloads "$RUNNER_TEMP/downloads" \
+              --work "$RUNNER_TEMP/work" --output bundle --iscc "$ISCC"
+          python suite.py finish "$manifest" --dir bundle
+
+      - name: Keep the bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: bundle-${{ matrix.channel }}
+          path: bundle
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    name: Publish (${{ matrix.channel }})
+    needs: [check, windows]
+    if: >-
+      needs.check.outputs.channels != '[]' && github.event_name != 'pull_request'
+      && github.repository == 'FrodeSolheim/fs-uae-suite'
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: ${{ fromJSON(needs.check.outputs.channels) }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: manifests
+          path: manifests
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: bundle-${{ matrix.channel }}
+          path: ${{ runner.temp }}/bundle
+
+      - name: Publish the bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CHANNEL: ${{ matrix.channel }}
+        run: python3 suite.py publish "manifests/$CHANNEL.json" --dir "$RUNNER_TEMP/bundle"
