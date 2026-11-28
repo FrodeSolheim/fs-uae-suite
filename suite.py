@@ -551,7 +551,8 @@ def cmd_publish(args: argparse.Namespace) -> None:
     files = sorted(str(p) for p in out.iterdir() if p.is_file())
     names = {Path(f).name for f in files}
     repo = os.environ.get("GH_REPO", SUITE_REPO)
-    title = f"{SUITE_NAME} {manifest['version']}"
+    # The release title is the suite version alone (26.11.28, 26.11.28-dev.1530).
+    title = manifest["version"]
     notes = out.parent / "release-notes.md"
     notes.write_text(release_notes(manifest))
     existing = api(f"repos/{repo}/releases?per_page=100")
@@ -568,7 +569,7 @@ def cmd_publish(args: argparse.Namespace) -> None:
                     gh("release", "delete-asset", DEV_TAG, asset["name"], "--repo", repo, "--yes")
             gh("release", "edit", DEV_TAG, "--repo", repo, "--title", title,
                "--notes-file", str(notes))
-        log(f"Replaced the files of the {DEV_TAG} pre-release with {title}")
+        log(f"Replaced the files of the {DEV_TAG} pre-release with {SUITE_NAME} {title}")
         return
 
     tag = f"v{manifest['version']}"

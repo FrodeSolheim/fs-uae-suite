@@ -89,8 +89,8 @@ Runs are one at a time (the concurrency group `bundles`): a run waits for the on
 
 `suite.py publish` uses the `gh` CLI with the workflow's token.
 
-- **dev**: the files of the `dev` pre-release are replaced: the new files are uploaded over the old ones (same names), files that are no longer part of the bundle are deleted, and the title and notes are updated. If there is no `dev` pre-release, it is made, as a pre-release never marked as the latest release. The `dev` tag stays on the commit it was made on; it says nothing about the suite's code.
-- **release**: a draft release `v<version>` with the files, titled `FS-UAE Suite <version>`, with the components' versions and releases in the notes. Older unpublished drafts are deleted first: only the newest bundle is waiting to be published. If a draft with the same tag exists (a bundle made again the same day), its files and notes are replaced. Nothing is ever published by the workflow.
+- **dev**: the files of the `dev` pre-release are replaced: the new files are uploaded over the old ones (same names), files that are no longer part of the bundle are deleted, and the title (the suite version, such as `26.11.28-dev.1530`) and notes are updated. If there is no `dev` pre-release, it is made, as a pre-release never marked as the latest release. The `dev` tag stays on the commit it was made on; it says nothing about the suite's code.
+- **release**: a draft release `v<version>` with the files, titled with the version alone (`26.11.28`), with the components' versions and releases in the notes. Older unpublished drafts are deleted first: only the newest bundle is waiting to be published. If a draft with the same tag exists (a bundle made again the same day), its files and notes are replaced. Nothing is ever published by the workflow.
 
 ## What the maintainer does
 
