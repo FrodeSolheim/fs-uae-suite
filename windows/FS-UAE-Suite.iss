@@ -59,13 +59,14 @@ Source: "*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 [InstallDelete]
 ; Libs, Locale, Resources, Licenses, and FS-UAE 5's Python and Extras, are replaced as a whole, so
 ; that no files of the previous version are left (the readmes and Versions.txt go with *.txt, and
-; FS-UAE 5's FS-UAE.exe with fs-uae.exe, below; a bundle without FS-UAE 5 removes them, and its
-; shortcut). Plugins, where the user may have put FS-UAE 3's plugins, is left alone. The FS-UAE
-; shortcut is FS-UAE 3 now. FS-UAE and Launcher are the folders of the 3.2.35 installer and the
-; suite's first versions. The rest are what older installers (2.x and 3.0) put in the folder.
+; FS-UAE 5's FS-UAE.exe with fs-uae.exe, below; a bundle without FS-UAE 5 removes them).
+; Plugins, where the user may have put FS-UAE 3's plugins, is left alone. The FS-UAE shortcut,
+; FS-UAE 3's until the suite had FS-UAE 5, is FS-UAE 5's now (FS-UAE 3's is FS-UAE 3): it is
+; removed, and made again when the bundle has FS-UAE 5. FS-UAE and Launcher are the folders of the
+; 3.2.35 installer and the suite's first versions. The rest are what older installers (2.x and 3.0)
+; put in the folder.
 Type: files; Name: "{userprograms}\FS-UAE\FS-UAE Emulator.lnk"
 Type: files; Name: "{group}\FS-UAE.lnk"
-Type: files; Name: "{group}\FS-UAE 5.lnk"
 Type: filesandordirs; Name: "{app}\Libs"
 Type: filesandordirs; Name: "{app}\Locale"
 Type: filesandordirs; Name: "{app}\Resources"
@@ -98,13 +99,13 @@ Type: files; Name: "{app}\*.txt"
 Type: files; Name: "{app}\*.zip"
 
 [Icons]
-; The same names as before (except FS-UAE 3's, which was FS-UAE), so that an update replaces the
-; shortcuts instead of adding new ones. They start the programs at the top (the proxies), which
-; start the real executables in Libs.
+; The same names as before (except FS-UAE 3's, which was FS-UAE, now FS-UAE 5's), so that an update
+; replaces the shortcuts instead of adding new ones. They start the programs at the top (the
+; proxies), which start the real executables in Libs.
 Name: "{group}\FS-UAE 3"; Filename: "{app}\FS-UAE-3.exe"
 #if FileExists(AddBackslash(SourceDir) + "FS-UAE.exe")
 ; FS-UAE 5, in the dev bundle.
-Name: "{group}\FS-UAE 5"; Filename: "{app}\FS-UAE.exe"
+Name: "{group}\FS-UAE"; Filename: "{app}\FS-UAE.exe"
 #endif
 Name: "{group}\FS-UAE Launcher"; Filename: "{app}\Launcher.exe"
 Name: "{group}\FS-UAE Arcade"; Filename: "{app}\Launcher.exe"; Parameters: "--fs-uae-arcade"; IconFilename: "{app}\Libs\x86_64-pc-windows-msvc\fs-uae-arcade.ico"
