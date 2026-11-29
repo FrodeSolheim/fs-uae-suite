@@ -10,8 +10,8 @@ How bundles are made and published: what `suite.py` and `.github/workflows/bundl
 - **The first release with the flat layout without a top folder**, `min_version` (3.2.36 for FS-UAE 3 and FS-UAE Launcher): older releases are skipped, since they cannot be merged (see the archives' layout below). Until every component of the channel has such a release, there is no release bundle: `resolve --channel release` says so and counts the bundle as unchanged (with `--force`, it fails).
 - **Where FS-UAE 3's releases are.** Both `FrodeSolheim/fs-uae-3` and `FrodeSolheim/fs-uae` are searched, and the newest `v3.*` release in either is used: the releases up to 3.2.35 are in `fs-uae`, later ones in `fs-uae-3`. `fs-uae`'s FS-UAE 5 releases (`v5.*`) do not match the pattern; they are FS-UAE 5's.
 - **The channels a component is in** (`channels`): FS-UAE 5 is only in the dev channel until it has a release (then add `release`).
-- **Release file names**: `FS-UAE_<version>_Windows_x86-64.zip`, `FS-UAE-Launcher_<version>_Windows_x86-64.zip` and FS-UAE 5's `FS-UAE-<version>-x86_64-w64-mingw32.zip`, with the version as in the tag.
-- **The dev pre-release**: a release with the tag `dev` in `fs-uae-3`, `fs-uae-launcher` and `fs-uae`, with the files under fixed names (`FS-UAE_dev_Windows_x86-64.zip`, `FS-UAE-Launcher_dev_Windows_x86-64.zip`, `FS-UAE-dev-x86_64-w64-mingw32.zip`) and a `SHA256SUMS` whose first line is `# <name> <version>`, such as `# FS-UAE 3.2.36-dev.20261127T1847+gff4e294a23`. The version is the last word of that line.
+- **Release file names**: `FS-UAE_<version>_Windows_x86-64.zip`, `FS-UAE-Launcher_<version>_Windows_x86-64.zip` and FS-UAE 5's `FS-UAE-<version>-x86_64-w64-mingw32.zip`, and for Linux `FS-UAE_<version>_Linux_<arch>.tar.xz`, `FS-UAE-Launcher_<version>_Linux_<arch>.tar.xz` (`<arch>` is `x86-64` or `ARM64`) and `FS-UAE-<version>-<triplet>.tar.xz` (`x86_64-linux-gnu`, `aarch64-linux-gnu`), with the version as in the tag.
+- **The dev pre-release**: a release with the tag `dev` in `fs-uae-3`, `fs-uae-launcher` and `fs-uae`, with the files under fixed names (`dev` for the version: `FS-UAE_dev_Windows_x86-64.zip`, `FS-UAE-Launcher_dev_Linux_ARM64.tar.xz`, `FS-UAE-dev-x86_64-w64-mingw32.zip` and so on) and a `SHA256SUMS` whose first line is `# <name> <version>`, such as `# FS-UAE 3.2.36-dev.20261127T1847+gff4e294a23`. The version is the last word of that line.
 - **Versions** that sort as `<numbers>[-<suffix>]`: a version with a `-` suffix (a development version) sorts before the same numbers without one, so `3.2.35 < 3.2.36-dev.… < 3.2.36`. The dev channel uses the dev pre-release only when its version is newer than the newest release.
 - **The archives' layout**: the flat layout, with no top folder in the zip: the program at the top (`FS-UAE.exe`, `Launcher.exe`, the proxies that start the real executables), the executables and libraries in `Libs/<triplet>/`, and `Locale/`, `Resources/`, `Licenses/` and the readme (`FS-UAE.txt`, `Launcher.txt`, `README.txt`). The zips are merged into one folder, with FS-UAE 3's `FS-UAE.exe` and `FS-UAE.txt` renamed `FS-UAE-3.exe` and `FS-UAE-3.txt`, and FS-UAE 5's `README.txt` renamed `FS-UAE.txt` (`program` and `renames` in `COMPONENTS`). `suite.py windows` refuses a zip without the program at the top (such as a dev build from before the flat layout, or with a top folder).
 - **Shared files are identical.** FS-UAE 3 and FS-UAE 5 are both MinGW builds with their DLLs in `Libs/x86_64-w64-mingw32/`, where a dozen DLLs (GLib, zlib, libpng, libstdc++, libmpeg2, ...) are in both. A file in two zips is installed once if the two are identical, and `suite.py windows` fails if they differ. The components keep them identical: the same MSYS2 package versions (the snapshots in `od-fs/build/windows/msys2` of `fs-uae-3` and `fs-uae`), DLLs copied without stripping (which writes the time into them), and libmpeg2 built by the same `od-fs/build/windows/extra-libs.sh`, linked without a timestamp.
@@ -33,7 +33,7 @@ The bundle has changed when the current bundle has no `Manifest.json`, or when a
 
 ## Files
 
-Every bundle has, besides the installer:
+Every bundle has, besides the Windows installer and the Linux archives (`FS-UAE-Suite_<version>_Linux_x86-64.tar.xz`, `..._Linux_ARM64.tar.xz`):
 
 - **`Manifest.json`**: what the bundle is made of.
 - **`SHA256SUMS`**: the SHA-256 digest of every file, `Manifest.json` included, after a first line `# FS-UAE Suite <version>` (the same format as the components' `SHA256SUMS`).
@@ -68,15 +68,16 @@ Every bundle has, besides the installer:
 }
 ```
 
-The keys of `components` (`fs-uae-3`, `fs-uae-launcher`, `fs-uae-5`) and of each component's `files` (the platform, `windows`) are stable. `program` and `renames` are copied from `COMPONENTS`, for the step that merges the zips. For a component taken from its dev pre-release, `tag` is `dev`, `version` is the development version and `url` is the pre-release's fixed link, which later points to newer builds: the digest says which build the bundle has. `files` lists the bundle's own files (not `Manifest.json` and `SHA256SUMS`).
+The keys of `components` (`fs-uae-3`, `fs-uae-launcher`, `fs-uae-5`) and of each component's `files` (the platform: `windows`, `linux-x86-64`, `linux-arm64`) are stable. `program` and `renames` are copied from `COMPONENTS`, for the step that merges the zips. For a component taken from its dev pre-release, `tag` is `dev`, `version` is the development version and `url` is the pre-release's fixed link, which later points to newer builds: the digest says which build the bundle has. `files` lists the bundle's own files (not `Manifest.json` and `SHA256SUMS`).
 
 ## The workflow
 
-`bundles.yml` has three jobs:
+`bundles.yml` has four jobs:
 
 1. **check** (Ubuntu) runs `resolve` for each channel and passes on the list of changed channels, and the manifests as an artifact (`manifests`, kept for 7 days). Nothing else runs when no channel has changed, which is what almost every scheduled run does.
-2. **windows** (Windows, one job per changed channel) installs Inno Setup, then runs `fetch`, `windows` and `finish`, and keeps the result as an artifact (`bundle-<channel>`).
-3. **publish** (Ubuntu, one job per changed channel) runs `publish`. Only in `FrodeSolheim/fs-uae-suite`, and not for pull requests.
+2. **windows** (Windows, one job per changed channel) installs Inno Setup, then runs `fetch` and `windows`, and keeps the installer as an artifact (`bundle-windows-<channel>`).
+3. **linux** (Ubuntu, one job per changed channel) runs `fetch` and `linux` for both architectures, and keeps the archives as an artifact (`bundle-linux-<channel>`).
+4. **publish** (Ubuntu, one job per changed channel) takes the channel's artifacts, runs `finish` (`Manifest.json` and `SHA256SUMS`) and `publish`. Only in `FrodeSolheim/fs-uae-suite`, and not for pull requests.
 
 | Event | Channels | Published |
 |---|---|---|
@@ -140,10 +141,10 @@ The suite does not use the payload: it checks every component in either case. A 
 - **No release has the files.** If no published release of a component has every file and the flat layout (such as when the file names change), `resolve` makes no release bundle, and the dev channel uses the dev pre-release alone; with no dev pre-release either, `resolve --channel dev` fails.
 - **A component's dev build is from before the flat layout without a top folder.** `suite.py windows` fails ("needs the flat layout without a top folder"), and the next run that finds the bundle changed tries again, once the component has a new dev build.
 - **A shared DLL differs** ("... differs in ... and ..."): FS-UAE 3's and FS-UAE 5's MSYS2 snapshots have different versions of a package they both bundle, or a build changed how it copies or builds a DLL. Update the older snapshot to the same package versions (or both), and keep `extra-libs.sh` the same in both repositories.
-- **One channel's installer fails.** The publish job needs every installer job, so neither channel is published in that run. The next run that finds the channels changed tries again; since nothing was published, that is the next scheduled run.
+- **One channel's installer or archives fail.** The publish job needs every windows and linux job, so neither channel is published in that run. The next run that finds the channels changed tries again; since nothing was published, that is the next scheduled run.
 - **Publishing fails half-way.** The dev pre-release can be left with some new files and some old ones; `Manifest.json` and `SHA256SUMS` then do not match the installer until the next bundle. Run the workflow again with Force for the dev channel.
 
 ## Adding a component or a platform
 
 - A **component** is an entry in `COMPONENTS` in `suite.py`: its release repositories, tag pattern, dev repository, first release with the flat layout, channels and, per platform, the file name, the program at its top and the files to rename. It is merged with the others, so a file with the same path as one of theirs must be identical to it. Each platform's installer must then handle its files (for Windows, the `[InstallDelete]` and `[Icons]` sections of `windows/FS-UAE-Suite.iss`).
-- A **platform** is a key in each component's `files` (such as `linux-x86-64`), a name pattern in `SUITE_FILES`, a `suite.py` command that makes the package, and a job in the workflow that runs it. `resolve` requires every component to have every platform's file, so a platform can only be added when all components have it.
+- A **platform** is a key in each component's `files` (such as `linux-x86-64`), a name pattern in `SUITE_FILES`, a `suite.py` command that makes the package (`merge` in `suite.py` merges the components for any platform), and a job in the workflow that runs it, whose artifact is named `bundle-<platform>-<channel>`. `resolve` requires every component to have every platform's file, so a platform can only be added when all components have it.

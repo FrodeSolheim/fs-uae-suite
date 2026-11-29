@@ -9,14 +9,19 @@ The steps, in the order the bundle workflow (.github/workflows/bundles.yml) runs
         compares them with the suite's own current bundle of the channel, and writes the
         manifest: the components, their files and digests, the suite version and whether the
         bundle has changed.
-    suite.py fetch <manifest.json> --platform windows --dir <downloads>
-        Downloads the components' files for a platform and checks their SHA-256 digests.
+    suite.py fetch <manifest.json> --platform <platform> [--platform ...] --dir <downloads>
+        Downloads the components' files for the platforms (windows, linux-x86-64, linux-arm64)
+        and checks their SHA-256 digests.
     suite.py windows <manifest.json> --downloads <downloads> --work <dir> --output <dir>
         Merges the components' archives into the installation folder (renaming FS-UAE 3's
         FS-UAE.exe and FS-UAE.txt to FS-UAE-3.exe and FS-UAE-3.txt, and FS-UAE 5's README.txt to
         FS-UAE.txt) and compiles the installer with Inno Setup (ISCC), see
-        "Docs/Windows installer.md". --wine runs ISCC with Wine on
-        Linux; --no-compile stops before ISCC.
+        "Docs/Windows installer.md". --wine runs ISCC with Wine on Linux; --no-compile stops
+        before ISCC.
+    suite.py linux <manifest.json> --platform linux-x86-64|linux-arm64 --downloads <downloads>
+                   --output <dir>
+        Merges the components' Linux archives in the same way into a .tar.xz, see
+        "Docs/Linux archives.md".
     suite.py finish <manifest.json> --dir <output>
         Adds Manifest.json and SHA256SUMS to the output directory.
     suite.py publish <manifest.json> --dir <output>
@@ -32,12 +37,15 @@ from __future__ import annotations
 import argparse
 import datetime
 import hashlib
+import io
 import json
 import os
+import posixpath
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import urllib.request
 import zipfile
@@ -54,7 +62,10 @@ ROOT = Path(__file__).resolve().parent
 # (with "dev" for the version), so that their download links stay the same.
 SUITE_FILES = {
     "windows": "FS-UAE-Suite_{version}_Windows_x86-64.exe",
+    "linux-x86-64": "FS-UAE-Suite_{version}_Linux_x86-64.tar.xz",
+    "linux-arm64": "FS-UAE-Suite_{version}_Linux_ARM64.tar.xz",
 }
+LINUX_PLATFORMS = ("linux-x86-64", "linux-arm64")
 
 
 @dataclass(frozen=True)
@@ -109,6 +120,14 @@ COMPONENTS = (
                 program="FS-UAE.exe",
                 renames={"FS-UAE.exe": "FS-UAE-3.exe", "FS-UAE.txt": "FS-UAE-3.txt"},
             ),
+            **{
+                platform: Archive(
+                    name=f"FS-UAE_{{version}}_Linux_{arch}.tar.xz",
+                    program="FS-UAE",
+                    renames={"FS-UAE": "FS-UAE-3", "FS-UAE.txt": "FS-UAE-3.txt"},
+                )
+                for platform, arch in (("linux-x86-64", "x86-64"), ("linux-arm64", "ARM64"))
+            },
         },
     ),
     Component(
@@ -124,6 +143,14 @@ COMPONENTS = (
                 program="Launcher.exe",
                 renames={},
             ),
+            **{
+                platform: Archive(
+                    name=f"FS-UAE-Launcher_{{version}}_Linux_{arch}.tar.xz",
+                    program="Launcher",
+                    renames={},
+                )
+                for platform, arch in (("linux-x86-64", "x86-64"), ("linux-arm64", "ARM64"))
+            },
         },
     ),
     Component(
@@ -141,6 +168,17 @@ COMPONENTS = (
                 program="FS-UAE.exe",
                 renames={"README.txt": "FS-UAE.txt"},
             ),
+            **{
+                platform: Archive(
+                    name=f"FS-UAE-{{version}}-{triplet}.tar.xz",
+                    program="FS-UAE",
+                    renames={"README.txt": "FS-UAE.txt"},
+                )
+                for platform, triplet in (
+                    ("linux-x86-64", "x86_64-linux-gnu"),
+                    ("linux-arm64", "aarch64-linux-gnu"),
+                )
+            },
         },
         # Only in the dev bundle until FS-UAE 5 has a release; then in both.
         channels=("dev",),
@@ -456,90 +494,219 @@ def load_manifest(path: str) -> dict[str, Any]:
 def cmd_fetch(args: argparse.Namespace) -> None:
     manifest = load_manifest(args.manifest)
     out = Path(args.dir)
-    out.mkdir(parents=True, exist_ok=True)
     for key, component in manifest["components"].items():
-        file = component["files"][args.platform]
-        path = out / key / file["name"]
-        path.parent.mkdir(parents=True, exist_ok=True)
-        if not path.exists() or sha256_file(path) != file["sha256"]:
-            log(f"Downloading {file['url']}")
-            request = _request(file["url"], accept="application/octet-stream")
-            with urllib.request.urlopen(request, timeout=600) as f, path.open("wb") as o:
-                shutil.copyfileobj(f, o, 1024 * 1024)
-        digest = sha256_file(path)
-        if digest != file["sha256"]:
-            path.unlink()
-            raise SystemExit(f"{file['name']}: SHA-256 {digest}, expected {file['sha256']}")
-        log(f"{file['name']}: OK")
+        for platform in args.platform or ["windows"]:
+            fetch_file(component["files"][platform], out / key)
+
+
+def fetch_file(file: dict[str, Any], out: Path) -> None:
+    """Downloads a component's file into out (unless it is there already) and checks it."""
+    path = out / file["name"]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists() or sha256_file(path) != file["sha256"]:
+        log(f"Downloading {file['url']}")
+        request = _request(file["url"], accept="application/octet-stream")
+        with urllib.request.urlopen(request, timeout=600) as f, path.open("wb") as o:
+            shutil.copyfileobj(f, o, 1024 * 1024)
+    digest = sha256_file(path)
+    if digest != file["sha256"]:
+        path.unlink()
+        raise SystemExit(f"{file['name']}: SHA-256 {digest}, expected {file['sha256']}")
+    log(f"{file['name']}: OK")
+
+
+# --- merging ------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Member:
+    """A file, symbolic link or directory of a merged folder (directories are implied)."""
+
+    kind: str  # "file" or "symlink"
+    data: bytes  # The file's contents, or the link's target (UTF-8)
+    mode: int  # The permission bits
+    mtime: int
+    # The archive it came from (or the suite).
+    source: str
+
+    def same(self, other: Member) -> bool:
+        """The same file: kind, contents and (for files) the executable bits."""
+        return (
+            self.kind == other.kind
+            and self.data == other.data
+            and (self.kind == "symlink" or (self.mode & 0o111) == (other.mode & 0o111))
+        )
+
+
+def read_archive(archive: Path) -> list[tuple[str, Member]]:
+    """The files and symbolic links in a .zip or .tar.xz, by their paths. Fails on a path that
+    would end up outside the folder it is extracted into, and on other kinds of entries."""
+    members = []
+    if archive.name.endswith(".zip"):
+        with zipfile.ZipFile(archive) as z:
+            for info in z.infolist():
+                if info.is_dir():
+                    continue
+                mode = (info.external_attr >> 16) & 0o7777 or 0o644
+                mtime = int(datetime.datetime(*info.date_time).timestamp())
+                member = Member("file", z.read(info), mode, mtime, archive.name)
+                members.append((info.filename, member))
+    else:
+        with tarfile.open(archive) as t:
+            for info in t.getmembers():
+                if info.isdir():
+                    continue
+                if info.isreg() or info.islnk():
+                    f = t.extractfile(info)
+                    assert f is not None
+                    member = Member("file", f.read(), info.mode, int(info.mtime), archive.name)
+                elif info.issym():
+                    link = info.linkname
+                    target = posixpath.normpath(posixpath.join(posixpath.dirname(info.name), link))
+                    if link.startswith("/") or target == ".." or target.startswith("../"):
+                        raise SystemExit(f"{archive.name}: {info.name} links outside ({link})")
+                    member = Member("symlink", link.encode(), 0o777, int(info.mtime), archive.name)
+                else:
+                    raise SystemExit(f"{archive.name}: {info.name} is not a file or link")
+                members.append((info.name, member))
+    out = []
+    for name, member in members:
+        parts = PurePosixPath(name).parts
+        if name.startswith("/") or "\\" in name or ":" in name or ".." in parts or not parts:
+            raise SystemExit(f"{archive.name}: unsafe path {name}")
+        if parts[0] == ".":
+            parts = parts[1:]
+        out.append(("/".join(parts), member))
+    return out
+
+
+class Merged:
+    """The components' archives merged into one folder. A file that is in more than one archive
+    must be identical in each: it is then there once. Paths are compared case-insensitively for
+    Windows, whose paths are."""
+
+    def __init__(self, case_insensitive: bool) -> None:
+        self.case_insensitive = case_insensitive
+        self.members: dict[str, tuple[str, Member]] = {}
+
+    def _key(self, path: str) -> str:
+        return path.casefold() if self.case_insensitive else path
+
+    def add(self, path: str, member: Member) -> None:
+        old = self.members.get(self._key(path))
+        if old is not None:
+            if old[1].source == member.source:
+                raise SystemExit(f"{member.source}: {path} is in it twice (after renaming)")
+            if not old[1].same(member):
+                raise SystemExit(f"{path} differs in {old[1].source} and {member.source}")
+            return  # The same file, from both
+        self.members[self._key(path)] = (path, member)
+
+    def add_archive(self, archive: Path, file: dict[str, Any]) -> None:
+        """Adds the archive's files, giving the top-level files in file["renames"] their new
+        names. Fails if file["program"] is not at the top (not the flat layout without a top
+        folder)."""
+        members = read_archive(archive)
+        top = {path for path, _ in members if "/" not in path}
+        if file["program"] not in top:
+            raise SystemExit(f"{archive.name}: no {file['program']} at the top; FS-UAE Suite needs "
+                             "the flat layout without a top folder")
+        for path, member in members:
+            if "/" not in path:
+                path = file["renames"].get(path, path)
+            self.add(path, member)
+
+    def add_file(self, path: str, data: bytes, mtime: int) -> None:
+        """Adds one of the suite's own files, in a folder that a component has."""
+        if self._key(path) in self.members:
+            source = self.members[self._key(path)][1].source
+            raise SystemExit(f"{path} is in {source}, and is one of the suite's files")
+        parent = posixpath.dirname(path)
+        if parent and not any(self._key(p).startswith(self._key(parent + "/")) for p in self.paths):
+            raise SystemExit(f"No {parent} folder for {path}")
+        self.add(path, Member("file", data, 0o644, mtime, SUITE_NAME))
+
+    @property
+    def paths(self) -> list[str]:
+        return sorted(path for path, _ in self.members.values())
+
+    def write_dir(self, dest: Path) -> None:
+        """Writes the files into dest (which must not exist)."""
+        for path, member in sorted(self.members.values()):
+            target = dest.joinpath(*path.split("/"))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if member.kind == "symlink":
+                target.symlink_to(member.data.decode())
+            else:
+                target.write_bytes(member.data)
+                if os.name != "nt":
+                    target.chmod(member.mode)
+
+    def write_tar(self, path: Path) -> None:
+        """Writes a .tar.xz with the files at the top (no top folder), and the folders, owned by
+        root, in sorted order."""
+        dirs = sorted({posixpath.dirname(p) for p in self.paths} - {""})
+        all_dirs = sorted({"/".join(d.split("/")[: i + 1]) for d in dirs
+                           for i in range(d.count("/") + 1)})
+        mtime = max(m.mtime for _, m in self.members.values())
+        entries: list[tuple[str, Member | None]] = [(d, None) for d in all_dirs]
+        entries += sorted(self.members.values(), key=lambda e: e[0])
+        with tarfile.open(path, "w:xz") as t:
+            for name, member in sorted(entries, key=lambda e: e[0]):
+                info = tarfile.TarInfo(name)
+                info.uid = info.gid = 0
+                info.uname = info.gname = "root"
+                if member is None:
+                    info.type = tarfile.DIRTYPE
+                    info.mode = 0o755
+                    info.mtime = mtime
+                    t.addfile(info)
+                elif member.kind == "symlink":
+                    info.type = tarfile.SYMTYPE
+                    info.linkname = member.data.decode()
+                    info.mode = 0o777
+                    info.mtime = member.mtime
+                    t.addfile(info)
+                else:
+                    info.size = len(member.data)
+                    info.mode = member.mode
+                    info.mtime = member.mtime
+                    t.addfile(info, io.BytesIO(member.data))
+
+
+def merge(manifest: dict[str, Any], platform: str, downloads: Path, now: int) -> Merged:
+    """The components' archives for the platform merged, with Versions.txt."""
+    merged = Merged(case_insensitive=platform == "windows")
+    for key, component in manifest["components"].items():
+        file = component["files"][platform]
+        archive = downloads / key / file["name"]
+        if sha256_file(archive) != file["sha256"]:
+            raise SystemExit(f"{archive}: wrong SHA-256 (run fetch again)")
+        merged.add_archive(archive, file)
+        log(f"{component['name']} {component['version']}: {file['name']}")
+    newline = "\r\n" if platform == "windows" else "\n"
+    merged.add_file("Versions.txt", versions_text(manifest, newline).encode(), now)
+    return merged
+
+
+def versions_text(manifest: dict[str, Any], newline: str) -> str:
+    lines = [f"{SUITE_NAME} {manifest['version']}", ""]
+    for component in manifest["components"].values():
+        lines.append(f"{component['name']} {component['version']}")
+    return newline.join(lines) + newline
+
+
+def manifest_time(manifest: dict[str, Any]) -> int:
+    """The time the manifest was made, for the suite's own files."""
+    created = datetime.datetime.strptime(manifest["created"], "%Y-%m-%dT%H:%M:%SZ")
+    return int(created.replace(tzinfo=datetime.timezone.utc).timestamp())
 
 
 # --- windows --------------------------------------------------------------------------------------
 
-
 # The Launcher's folder in Libs, where FS-UAE Arcade's shortcut icon goes, next to
 # fs-uae-launcher.exe.
 LAUNCHER_LIBS = "Libs/x86_64-pc-windows-msvc"
-
-
-def merge_archive(
-    archive: Path, file: dict[str, Any], dest: Path, owners: dict[str, Any]
-) -> None:
-    """Extracts the archive into dest, giving the top-level files in file["renames"] their new
-    names. A file that is in dest already (from another archive) must be identical. Fails on a path
-    that would end up outside dest, an archive without file["program"] at the top (not the flat
-    layout without a top folder), and a file that is in dest already with other contents. owners has
-    the files in dest so far, by their case-folded paths (Windows paths are case-insensitive), with
-    the archive each came from and its SHA-256 digest."""
-    renames = file["renames"]
-    with zipfile.ZipFile(archive) as z:
-        members = []
-        for info in z.infolist():
-            name = info.filename
-            parts = PurePosixPath(name).parts
-            if name.startswith("/") or "\\" in name or ":" in name or ".." in parts or not parts:
-                raise SystemExit(f"{archive.name}: unsafe path {name}")
-            if not info.is_dir():
-                members.append((info, parts))
-        top = {parts[0] for _, parts in members if len(parts) == 1}
-        if file["program"] not in top:
-            raise SystemExit(f"{archive.name}: no {file['program']} at the top; FS-UAE Suite needs "
-                             "the flat layout without a top folder")
-        for info, parts in members:
-            if len(parts) == 1:
-                parts = (renames.get(parts[0], parts[0]),)
-            path = "/".join(parts)
-            data = z.read(info)
-            digest = hashlib.sha256(data).hexdigest()
-            owner = owners.get(path.casefold())
-            if owner is not None:
-                if owner[0] == archive.name:
-                    raise SystemExit(f"{archive.name}: {path} is in it twice (after renaming)")
-                if owner[1] != digest:
-                    raise SystemExit(f"{path} differs in {owner[0]} and {archive.name}")
-                continue  # The same file, from both
-            owners[path.casefold()] = (archive.name, digest)
-            target = dest.joinpath(*parts)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(data)
-
-
-def add_file(dest: Path, path: str, data: bytes, owners: dict[str, Any]) -> None:
-    """Adds one of the suite's own files to the merged folder (failing if a component has it)."""
-    if path.casefold() in owners:
-        owner = owners[path.casefold()][0]
-        raise SystemExit(f"{path} is in {owner}, and is one of the suite's files")
-    owners[path.casefold()] = (SUITE_NAME, hashlib.sha256(data).hexdigest())
-    target = dest / path
-    if not target.parent.is_dir():
-        raise SystemExit(f"No {target.parent.relative_to(dest)} folder for {path}")
-    target.write_bytes(data)
-
-
-def versions_text(manifest: dict[str, Any]) -> str:
-    lines = [f"{SUITE_NAME} {manifest['version']}", ""]
-    for component in manifest["components"].values():
-        lines.append(f"{component['name']} {component['version']}")
-    return "\r\n".join(lines) + "\r\n"
 
 
 def find_iscc() -> str | None:
@@ -566,22 +733,14 @@ def winepath(path: Path) -> str:
 def cmd_windows(args: argparse.Namespace) -> None:
     manifest = load_manifest(args.manifest)
     work = Path(args.work).resolve()
-    # The installation folder: the components' folders merged, and the suite's own files.
+    # The installation folder: the components' archives merged, and the suite's own files.
+    now = manifest_time(manifest)
+    merged = merge(manifest, "windows", Path(args.downloads), now)
+    icon = (ROOT / "windows" / "fs-uae-arcade.ico").read_bytes()
+    merged.add_file(f"{LAUNCHER_LIBS}/fs-uae-arcade.ico", icon, now)
     system = work / "System"
     shutil.rmtree(system, ignore_errors=True)
-    system.mkdir(parents=True)
-    downloads = Path(args.downloads)
-    owners: dict[str, Any] = {}
-    for key, component in manifest["components"].items():
-        file = component["files"]["windows"]
-        archive = downloads / key / file["name"]
-        if sha256_file(archive) != file["sha256"]:
-            raise SystemExit(f"{archive}: wrong SHA-256 (run fetch again)")
-        merge_archive(archive, file, system, owners)
-        log(f"{component['name']} {component['version']}: {file['name']} -> System/")
-    add_file(system, f"{LAUNCHER_LIBS}/fs-uae-arcade.ico",
-             (ROOT / "windows" / "fs-uae-arcade.ico").read_bytes(), owners)
-    add_file(system, "Versions.txt", versions_text(manifest).encode(), owners)
+    merged.write_dir(system)
 
     output = Path(args.output).resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -613,6 +772,21 @@ def cmd_windows(args: argparse.Namespace) -> None:
         return
     log(subprocess.list2cmdline(command))
     subprocess.run(command, check=True)
+
+
+# --- linux ----------------------------------------------------------------------------------------
+
+
+def cmd_linux(args: argparse.Namespace) -> None:
+    manifest = load_manifest(args.manifest)
+    output = Path(args.output).resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    file_version = DEV_TAG if manifest["channel"] == "dev" else manifest["version"]
+    for platform in args.platform:
+        merged = merge(manifest, platform, Path(args.downloads), manifest_time(manifest))
+        path = output / SUITE_FILES[platform].format(version=file_version)
+        merged.write_tar(path)
+        log(f"Made {path} ({len(merged.members)} files)")
 
 
 # --- finish ---------------------------------------------------------------------------------------
@@ -719,7 +893,8 @@ def main() -> None:
 
     p = sub.add_parser("fetch", help="download the components' files and check them")
     p.add_argument("manifest")
-    p.add_argument("--platform", default="windows")
+    p.add_argument("--platform", action="append", choices=list(SUITE_FILES),
+                   help="a platform (more than one: repeat it; default: windows)")
     p.add_argument("--dir", required=True)
     p.set_defaults(func=cmd_fetch)
 
@@ -732,6 +907,14 @@ def main() -> None:
     p.add_argument("--no-compile", action="store_true", help="stop before running ISCC")
     p.add_argument("--wine", action="store_true", help="run ISCC with Wine (needs --iscc)")
     p.set_defaults(func=cmd_windows)
+
+    p = sub.add_parser("linux", help="make the Linux archives")
+    p.add_argument("manifest")
+    p.add_argument("--platform", action="append", choices=LINUX_PLATFORMS, required=True,
+                   help="a Linux platform (more than one: repeat it)")
+    p.add_argument("--downloads", required=True)
+    p.add_argument("--output", required=True)
+    p.set_defaults(func=cmd_linux)
 
     p = sub.add_parser("finish", help="add Manifest.json and SHA256SUMS")
     p.add_argument("manifest")

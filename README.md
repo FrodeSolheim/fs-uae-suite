@@ -38,7 +38,8 @@ The bundle workflow (`.github/workflows/bundles.yml`) checks the components' rel
 | Format | Status |
 |---|---|
 | Windows installer (Inno Setup), `FS-UAE-Suite_<version>_Windows_x86-64.exe` | First version, see [Windows installer](Docs/Windows%20installer.md) |
-| Generic archives (`.zip` for Windows, `.tar.xz` for Linux), the components' folders merged as in the installer | Planned |
+| Linux archives, `FS-UAE-Suite_<version>_Linux_x86-64.tar.xz` and `..._Linux_ARM64.tar.xz`, the components merged as in the installer | First version, see [Linux archives](Docs/Linux%20archives.md) |
+| Windows archive (`.zip`), the installer's folder | Planned (`suite.py` merges it already) |
 | Flatpak | Planned |
 | macOS `.dmg` | Planned, maybe |
 
