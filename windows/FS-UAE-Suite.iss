@@ -1,10 +1,11 @@
-; The FS-UAE Suite installer for Windows: FS-UAE 3 and FS-UAE Launcher (with FS-UAE Arcade),
-; installed for the current user without administrator rights. Compiled by suite.py windows, which
-; assembles the files in SourceDir and passes the defines below; see "Docs/Windows installer.md".
+; The FS-UAE Suite installer for Windows: FS-UAE 3, FS-UAE Launcher (with FS-UAE Arcade) and, in the
+; dev bundle, FS-UAE 5, installed for the current user without administrator rights. Compiled by
+; suite.py windows, which assembles the files in SourceDir and passes the defines below; see
+; "Docs/Windows installer.md".
 ;
 ; It installs over the FS-UAE 3.2.35 installer (made with dist/windows/installer, since removed, in
 ; FrodeSolheim/fs-uae-3), the older FS-UAE installers and its own earlier versions: keep AppId,
-; DefaultDirName, DefaultGroupName and the shortcut names as they are.
+; DefaultDirName and DefaultGroupName as they are, and remove shortcuts that are renamed.
 
 #ifndef SuiteVersion
   #error SuiteVersion is not defined (ISCC /DSuiteVersion=<version>)
@@ -56,16 +57,21 @@ DisableProgramGroupPage=yes
 Source: "*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 
 [InstallDelete]
-; Libs, Locale, Resources and Licenses are replaced as a whole, so that no files of the previous
-; version are left (the readmes and Versions.txt go with *.txt below). Plugins, where the user may
-; have put FS-UAE 3's plugins, is left alone. FS-UAE and Launcher are the folders of the 3.2.35
-; installer and the suite's first versions. The rest are what older installers (2.x and 3.0) put in
-; the folder.
+; Libs, Locale, Resources, Licenses, and FS-UAE 5's Python and Extras, are replaced as a whole, so
+; that no files of the previous version are left (the readmes and Versions.txt go with *.txt, and
+; FS-UAE 5's FS-UAE.exe with fs-uae.exe, below; a bundle without FS-UAE 5 removes them, and its
+; shortcut). Plugins, where the user may have put FS-UAE 3's plugins, is left alone. The FS-UAE
+; shortcut is FS-UAE 3 now. FS-UAE and Launcher are the folders of the 3.2.35 installer and the
+; suite's first versions. The rest are what older installers (2.x and 3.0) put in the folder.
 Type: files; Name: "{userprograms}\FS-UAE\FS-UAE Emulator.lnk"
+Type: files; Name: "{group}\FS-UAE.lnk"
+Type: files; Name: "{group}\FS-UAE 5.lnk"
 Type: filesandordirs; Name: "{app}\Libs"
 Type: filesandordirs; Name: "{app}\Locale"
 Type: filesandordirs; Name: "{app}\Resources"
 Type: filesandordirs; Name: "{app}\Licenses"
+Type: filesandordirs; Name: "{app}\Python"
+Type: filesandordirs; Name: "{app}\Extras"
 Type: filesandordirs; Name: "{app}\FS-UAE"
 Type: filesandordirs; Name: "{app}\Launcher"
 Type: filesandordirs; Name: "{app}\Emulator"
@@ -92,8 +98,13 @@ Type: files; Name: "{app}\*.txt"
 Type: files; Name: "{app}\*.zip"
 
 [Icons]
-; The same names as before, so that an update replaces the shortcuts instead of adding new ones.
-; They start the programs at the top (the proxies), which start the real executables in Libs.
-Name: "{group}\FS-UAE"; Filename: "{app}\FS-UAE-3.exe"
+; The same names as before (except FS-UAE 3's, which was FS-UAE), so that an update replaces the
+; shortcuts instead of adding new ones. They start the programs at the top (the proxies), which
+; start the real executables in Libs.
+Name: "{group}\FS-UAE 3"; Filename: "{app}\FS-UAE-3.exe"
+#if FileExists(AddBackslash(SourceDir) + "FS-UAE.exe")
+; FS-UAE 5, in the dev bundle.
+Name: "{group}\FS-UAE 5"; Filename: "{app}\FS-UAE.exe"
+#endif
 Name: "{group}\FS-UAE Launcher"; Filename: "{app}\Launcher.exe"
 Name: "{group}\FS-UAE Arcade"; Filename: "{app}\Launcher.exe"; Parameters: "--fs-uae-arcade"; IconFilename: "{app}\Libs\x86_64-pc-windows-msvc\fs-uae-arcade.ico"

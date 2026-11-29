@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Makes the FS-UAE Suite bundles: FS-UAE 3 and FS-UAE Launcher in one package.
+"""Makes the FS-UAE Suite bundles: FS-UAE 3, FS-UAE Launcher and FS-UAE 5 in one package.
 
 The steps, in the order the bundle workflow (.github/workflows/bundles.yml) runs them:
 
@@ -12,9 +12,10 @@ The steps, in the order the bundle workflow (.github/workflows/bundles.yml) runs
     suite.py fetch <manifest.json> --platform windows --dir <downloads>
         Downloads the components' files for a platform and checks their SHA-256 digests.
     suite.py windows <manifest.json> --downloads <downloads> --work <dir> --output <dir>
-        Merges the components' folders into the installation folder (renaming FS-UAE 3's
-        FS-UAE.exe and FS-UAE.txt to FS-UAE-3.exe and FS-UAE-3.txt) and compiles the installer
-        with Inno Setup (ISCC), see "Docs/Windows installer.md". --wine runs ISCC with Wine on
+        Merges the components' archives into the installation folder (renaming FS-UAE 3's
+        FS-UAE.exe and FS-UAE.txt to FS-UAE-3.exe and FS-UAE-3.txt, and FS-UAE 5's README.txt to
+        FS-UAE.txt) and compiles the installer with Inno Setup (ISCC), see
+        "Docs/Windows installer.md". --wine runs ISCC with Wine on
         Linux; --no-compile stops before ISCC.
     suite.py finish <manifest.json> --dir <output>
         Adds Manifest.json and SHA256SUMS to the output directory.
@@ -62,12 +63,10 @@ class Archive:
 
     # The file name; {version} is the version, or "dev" for the dev pre-release.
     name: str
-    # The top folder in it; every file is in it.
-    folder: str
-    # The program at the top of the folder (the proxy that starts the real executable in
-    # Libs/<triplet>/), which only the flat layout has.
+    # The program at the top of the archive (the proxy that starts the real executable in
+    # Libs/<triplet>/), which only the flat layout without a top folder has.
     program: str
-    # Files at the top of the folder that get other names in the merged folder.
+    # Files at the top that get other names in the merged folder, if they are there.
     renames: dict[str, str]
 
 
@@ -79,15 +78,17 @@ class Component:
     name: str
     # Where the releases are, in order; the newest release in any of them is used.
     release_repos: tuple[str, ...]
-    # The release tags this suite takes (FS-UAE 3 only, not FS-UAE 5, in FrodeSolheim/fs-uae).
+    # The release tags this component has (FrodeSolheim/fs-uae has both FS-UAE 3's and 5's).
     tag_pattern: str
     # Where the rolling "dev" pre-release is.
     dev_repo: str
-    # The first release with the flat layout, which the suite needs to merge the components'
-    # folders: older releases are skipped. (The dev pre-release is checked when it is merged.)
+    # The first release with the flat layout without a top folder, which the suite needs to merge
+    # the components: older releases are skipped. (The dev pre-release is checked when merged.)
     min_version: str
     # The release file for each platform.
     files: dict[str, Archive]
+    # The channels with this component.
+    channels: tuple[str, ...] = ("release", "dev")
 
 
 COMPONENTS = (
@@ -105,7 +106,6 @@ COMPONENTS = (
             # FS-UAE 5's. Nothing depends on their names.
             "windows": Archive(
                 name="FS-UAE_{version}_Windows_x86-64.zip",
-                folder="FS-UAE",
                 program="FS-UAE.exe",
                 renames={"FS-UAE.exe": "FS-UAE-3.exe", "FS-UAE.txt": "FS-UAE-3.txt"},
             ),
@@ -121,11 +121,29 @@ COMPONENTS = (
         files={
             "windows": Archive(
                 name="FS-UAE-Launcher_{version}_Windows_x86-64.zip",
-                folder="FS-UAE-Launcher",
                 program="Launcher.exe",
                 renames={},
             ),
         },
+    ),
+    Component(
+        key="fs-uae-5",
+        name="FS-UAE",
+        release_repos=("FrodeSolheim/fs-uae",),
+        tag_pattern=r"v5\.\d+\.\d+",
+        dev_repo="FrodeSolheim/fs-uae",
+        min_version="5.0.0",
+        files={
+            # Its program is FS-UAE.exe; its readme gets the program's name, as FS-UAE 3's and
+            # FS-UAE Launcher's have (FS-UAE 5's dist may rename it so itself).
+            "windows": Archive(
+                name="FS-UAE-{version}-x86_64-w64-mingw32.zip",
+                program="FS-UAE.exe",
+                renames={"README.txt": "FS-UAE.txt"},
+            ),
+        },
+        # Only in the dev bundle until FS-UAE 5 has a release; then in both.
+        channels=("dev",),
     ),
 )
 
@@ -312,7 +330,6 @@ def component_entry(component: Component, found: dict[str, Any]) -> dict[str, An
             "name": name,
             "url": asset["browser_download_url"],
             "sha256": asset_digest(asset, sums),
-            "folder": archive.folder,
             "program": archive.program,
             "renames": archive.renames,
         }
@@ -351,6 +368,9 @@ def cmd_resolve(args: argparse.Namespace) -> None:
     components = {}
     missing = []
     for component in COMPONENTS:
+        if args.channel not in component.channels:
+            log(f"{component.name} ({component.key}): not in the {args.channel} bundle")
+            continue
         found = resolve_release(component)
         if args.channel == "dev":
             dev = resolve_dev(component)
@@ -461,52 +481,54 @@ def cmd_fetch(args: argparse.Namespace) -> None:
 LAUNCHER_LIBS = "Libs/x86_64-pc-windows-msvc"
 
 
-def merge_archive(archive: Path, file: dict[str, Any], dest: Path, owners: dict[str, str]) -> None:
-    """Extracts the files in the archive's top folder into dest, giving the top-level files in
-    file["renames"] their new names. Fails on a path that would end up outside dest, a file outside
-    the top folder, an archive without file["program"] at the top (not the flat layout), and a file
-    that is already in dest. owners has the files in dest so far, by their case-folded paths
-    (Windows paths are case-insensitive), and the archive each came from."""
-    folder, renames = file["folder"], file["renames"]
+def merge_archive(
+    archive: Path, file: dict[str, Any], dest: Path, owners: dict[str, Any]
+) -> None:
+    """Extracts the archive into dest, giving the top-level files in file["renames"] their new
+    names. A file that is in dest already (from another archive) must be identical. Fails on a path
+    that would end up outside dest, an archive without file["program"] at the top (not the flat
+    layout without a top folder), and a file that is in dest already with other contents. owners has
+    the files in dest so far, by their case-folded paths (Windows paths are case-insensitive), with
+    the archive each came from and its SHA-256 digest."""
+    renames = file["renames"]
     with zipfile.ZipFile(archive) as z:
         members = []
         for info in z.infolist():
             name = info.filename
             parts = PurePosixPath(name).parts
-            if name.startswith("/") or "\\" in name or ":" in name or ".." in parts:
+            if name.startswith("/") or "\\" in name or ":" in name or ".." in parts or not parts:
                 raise SystemExit(f"{archive.name}: unsafe path {name}")
-            if not parts or parts[0] != folder:
-                raise SystemExit(f"{archive.name}: {name} is not in {folder}/")
-            if not info.is_dir() and len(parts) > 1:
-                members.append((info, parts[1:]))
+            if not info.is_dir():
+                members.append((info, parts))
         top = {parts[0] for _, parts in members if len(parts) == 1}
         if file["program"] not in top:
-            raise SystemExit(f"{archive.name}: no {folder}/{file['program']}; FS-UAE Suite needs "
-                             "the flat layout (3.2.36 or newer)")
-        for old in renames:
-            if old not in top:
-                raise SystemExit(f"{archive.name}: no {folder}/{old} to rename")
+            raise SystemExit(f"{archive.name}: no {file['program']} at the top; FS-UAE Suite needs "
+                             "the flat layout without a top folder")
         for info, parts in members:
             if len(parts) == 1:
                 parts = (renames.get(parts[0], parts[0]),)
             path = "/".join(parts)
+            data = z.read(info)
+            digest = hashlib.sha256(data).hexdigest()
             owner = owners.get(path.casefold())
-            if owner == archive.name:
-                raise SystemExit(f"{archive.name}: {path} is in it twice (after renaming)")
             if owner is not None:
-                raise SystemExit(f"{path} is in both {owner} and {archive.name}")
-            owners[path.casefold()] = archive.name
+                if owner[0] == archive.name:
+                    raise SystemExit(f"{archive.name}: {path} is in it twice (after renaming)")
+                if owner[1] != digest:
+                    raise SystemExit(f"{path} differs in {owner[0]} and {archive.name}")
+                continue  # The same file, from both
+            owners[path.casefold()] = (archive.name, digest)
             target = dest.joinpath(*parts)
             target.parent.mkdir(parents=True, exist_ok=True)
-            with z.open(info) as f, target.open("wb") as out:
-                shutil.copyfileobj(f, out, 1024 * 1024)
+            target.write_bytes(data)
 
 
-def add_file(dest: Path, path: str, data: bytes, owners: dict[str, str]) -> None:
+def add_file(dest: Path, path: str, data: bytes, owners: dict[str, Any]) -> None:
     """Adds one of the suite's own files to the merged folder (failing if a component has it)."""
     if path.casefold() in owners:
-        raise SystemExit(f"{path} is in {owners[path.casefold()]}, and is one of the suite's files")
-    owners[path.casefold()] = SUITE_NAME
+        owner = owners[path.casefold()][0]
+        raise SystemExit(f"{path} is in {owner}, and is one of the suite's files")
+    owners[path.casefold()] = (SUITE_NAME, hashlib.sha256(data).hexdigest())
     target = dest / path
     if not target.parent.is_dir():
         raise SystemExit(f"No {target.parent.relative_to(dest)} folder for {path}")
@@ -549,14 +571,14 @@ def cmd_windows(args: argparse.Namespace) -> None:
     shutil.rmtree(system, ignore_errors=True)
     system.mkdir(parents=True)
     downloads = Path(args.downloads)
-    owners: dict[str, str] = {}
+    owners: dict[str, Any] = {}
     for key, component in manifest["components"].items():
         file = component["files"]["windows"]
         archive = downloads / key / file["name"]
         if sha256_file(archive) != file["sha256"]:
             raise SystemExit(f"{archive}: wrong SHA-256 (run fetch again)")
         merge_archive(archive, file, system, owners)
-        log(f"{component['name']} {component['version']}: {file['folder']}/ -> System/")
+        log(f"{component['name']} {component['version']}: {file['name']} -> System/")
     add_file(system, f"{LAUNCHER_LIBS}/fs-uae-arcade.ico",
              (ROOT / "windows" / "fs-uae-arcade.ico").read_bytes(), owners)
     add_file(system, "Versions.txt", versions_text(manifest).encode(), owners)

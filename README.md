@@ -1,6 +1,6 @@
 # FS-UAE Suite
 
-Installers and bundles with FS-UAE and FS-UAE Launcher together, made from the programs' own releases. FS-UAE Arcade is part of FS-UAE Launcher, so it is in the suite too.
+Installers and bundles with FS-UAE 3, FS-UAE Launcher and FS-UAE 5 together, made from the programs' own releases. FS-UAE Arcade is part of FS-UAE Launcher, so it is in the suite too.
 
 This repository has no program code of its own: it has the scripts and the workflow that take the components' release files from GitHub Releases, put them together, and publish the result here.
 
@@ -10,8 +10,9 @@ This repository has no program code of its own: it has the scripts and the workf
 |---|---|---|
 | FS-UAE 3 | `FrodeSolheim/fs-uae-3` (up to 3.2.35: `FrodeSolheim/fs-uae`, tags `v3.*`) | The `dev` pre-release of `FrodeSolheim/fs-uae-3` |
 | FS-UAE Launcher | `FrodeSolheim/fs-uae-launcher` | The `dev` pre-release of `FrodeSolheim/fs-uae-launcher` |
+| FS-UAE 5 | `FrodeSolheim/fs-uae` (tags `v5.*`; none yet) | The `dev` pre-release of `FrodeSolheim/fs-uae` |
 
-FS-UAE 5 (`FrodeSolheim/fs-uae`) may be added later, installed next to FS-UAE 3 rather than instead of it: FS-UAE Launcher runs FS-UAE 3, and FS-UAE 5 does not load `.fs-uae` configurations yet. The components are listed in `COMPONENTS` in `suite.py`.
+FS-UAE 5 is installed next to FS-UAE 3 rather than instead of it: FS-UAE Launcher runs FS-UAE 3, and FS-UAE 5 does not load `.fs-uae` configurations yet. It is only in the dev bundle until it has a release. The three programs have the same flat layout, and are installed together in one folder. The components are listed in `COMPONENTS` in `suite.py`.
 
 ## Bundles
 

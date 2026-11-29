@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-FS-UAE Suite bundles FS-UAE 3 and FS-UAE Launcher (with FS-UAE Arcade) into installers and archives, made from the components' GitHub releases and dev pre-releases. The repository has no program code of its own: `suite.py` does every step, `.github/workflows/bundles.yml` runs it, and `windows/FS-UAE-Suite.iss` is the Windows installer (Inno Setup 6).
+FS-UAE Suite bundles FS-UAE 3, FS-UAE Launcher (with FS-UAE Arcade) and FS-UAE 5 (in the dev bundle, until it has a release) into installers and archives, made from the components' GitHub releases and dev pre-releases. The repository has no program code of its own: `suite.py` does every step, `.github/workflows/bundles.yml` runs it, and `windows/FS-UAE-Suite.iss` is the Windows installer (Inno Setup 6).
 
 ## Read first
 
@@ -10,7 +10,7 @@ FS-UAE Suite bundles FS-UAE 3 and FS-UAE Launcher (with FS-UAE Arcade) into inst
 
 ## Rules
 
-- **The Windows installer's identity never changes**: `AppId=FS-UAE`, per-user installation (`PrivilegesRequired=lowest`), `DefaultDirName`, `DefaultGroupName` and the shortcut names. Changing any of them breaks updating existing installations. The layout inside the folder may change, when `[InstallDelete]` removes the earlier layout's files (never `Plugins\`) and the shortcuts and `UninstallDisplayIcon` follow.
+- **The Windows installer's identity never changes**: `AppId=FS-UAE`, per-user installation (`PrivilegesRequired=lowest`), `DefaultDirName` and `DefaultGroupName`. Changing any of them breaks updating existing installations. The layout inside the folder may change, when `[InstallDelete]` removes the earlier layout's files (never `Plugins\`) and the shortcuts and `UninstallDisplayIcon` follow; a shortcut may be renamed when `[InstallDelete]` removes the old one.
 - **The workflow never publishes a release**: release bundles are drafts for the maintainer. Only the `dev` pre-release is replaced automatically.
 - **Keep the docs in step** with `suite.py`, the workflow and the installer script when changing them, and the docstring at the top of `suite.py` with its commands.
 - `suite.py` uses only the Python standard library, and runs with Python 3.10 or newer on Linux, macOS and Windows.
