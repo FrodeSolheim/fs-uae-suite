@@ -6,11 +6,12 @@
 # - release: the components' newest releases, as a draft GitHub Release v<YY.MM.DD>, to be checked
 #   and published by hand (a newer draft replaces an older one that was not published);
 # - dev: the newest of each component, development builds included, as the files of the rolling
-#   "dev" pre-release (fixed names, FS-UAE-Suite_dev_Windows_x86-64.exe and
+#   "dev" pre-release (fixed names, FS-UAE-Suite_dev_Windows_x86-64.exe and .zip, and
 #   FS-UAE-Suite_dev_Linux_<arch>.tar.xz).
 #
-# Each bundle is the Windows installer (the windows job) and the Linux archives for x86-64 and
-# ARM64 (the linux job); the publish job adds Manifest.json and SHA256SUMS to them.
+# Each bundle is the Windows installer (the windows job), and the archives (the archives job): the
+# Windows .zip and the Linux .tar.xz files for x86-64 and ARM64. The publish job adds Manifest.json
+# and SHA256SUMS to them.
 #
 # When it runs: every hour (the components' repositories need no changes for that), by hand (Run
 # workflow, optionally forced), and on a repository_dispatch event of type component-updated, which
@@ -160,8 +161,8 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-  linux:
-    name: Linux archives (${{ matrix.channel }})
+  archives:
+    name: Archives (${{ matrix.channel }})
     needs: check
     if: needs.check.outputs.channels != '[]'
     strategy:
@@ -182,22 +183,22 @@ jobs:
           CHANNEL: ${{ matrix.channel }}
         run: |
           manifest="manifests/$CHANNEL.json"
-          python3 suite.py fetch "$manifest" --platform linux-x86-64 --platform linux-arm64 \
-              --dir "$RUNNER_TEMP/downloads"
-          python3 suite.py linux "$manifest" --platform linux-x86-64 --platform linux-arm64 \
+          platforms=(--platform windows --platform linux-x86-64 --platform linux-arm64)
+          python3 suite.py fetch "$manifest" "${platforms[@]}" --dir "$RUNNER_TEMP/downloads"
+          python3 suite.py archives "$manifest" "${platforms[@]}" \
               --downloads "$RUNNER_TEMP/downloads" --output bundle
 
       - name: Keep the archives
         uses: actions/upload-artifact@v4
         with:
-          name: bundle-linux-${{ matrix.channel }}
+          name: bundle-archives-${{ matrix.channel }}
           path: bundle
           if-no-files-found: error
           compression-level: 0
 
   publish:
     name: Publish (${{ matrix.channel }})
-    needs: [check, windows, linux]
+    needs: [check, windows, archives]
     if: >-
       needs.check.outputs.channels != '[]' && github.event_name != 'pull_request'
       && github.repository == 'FrodeSolheim/fs-uae-suite'

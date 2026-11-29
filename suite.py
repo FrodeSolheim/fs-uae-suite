@@ -18,10 +18,11 @@ The steps, in the order the bundle workflow (.github/workflows/bundles.yml) runs
         FS-UAE.txt) and compiles the installer with Inno Setup (ISCC), see
         "Docs/Windows installer.md". --wine runs ISCC with Wine on Linux; --no-compile stops
         before ISCC.
-    suite.py linux <manifest.json> --platform linux-x86-64|linux-arm64 --downloads <downloads>
-                   --output <dir>
-        Merges the components' Linux archives in the same way into a .tar.xz, see
-        "Docs/Linux archives.md".
+    suite.py archives <manifest.json> --platform <platform> [--platform ...]
+                      --downloads <downloads> --output <dir>
+        Merges the components' archives in the same way into the suite's archive for each
+        platform: a .zip for Windows (the installer's folder), a .tar.xz for Linux, see
+        "Docs/Archives.md".
     suite.py finish <manifest.json> --dir <output>
         Adds Manifest.json and SHA256SUMS to the output directory.
     suite.py publish <manifest.json> --dir <output>
@@ -58,14 +59,16 @@ SUITE_NAME = "FS-UAE Suite"
 DEV_TAG = "dev"
 ROOT = Path(__file__).resolve().parent
 
-# The names of the suite's own files, per platform. The dev channel's files have fixed names
-# (with "dev" for the version), so that their download links stay the same.
-SUITE_FILES = {
-    "windows": "FS-UAE-Suite_{version}_Windows_x86-64.exe",
+# The names of the suite's own files: the Windows installer, and the archive for each platform. The
+# dev channel's files have fixed names (with "dev" for the version), so that their download links
+# stay the same.
+INSTALLER_FILE = "FS-UAE-Suite_{version}_Windows_x86-64.exe"
+ARCHIVE_FILES = {
+    "windows": "FS-UAE-Suite_{version}_Windows_x86-64.zip",
     "linux-x86-64": "FS-UAE-Suite_{version}_Linux_x86-64.tar.xz",
     "linux-arm64": "FS-UAE-Suite_{version}_Linux_ARM64.tar.xz",
 }
-LINUX_PLATFORMS = ("linux-x86-64", "linux-arm64")
+PLATFORMS = tuple(ARCHIVE_FILES)
 
 
 @dataclass(frozen=True)
@@ -515,6 +518,11 @@ def fetch_file(file: dict[str, Any], out: Path) -> None:
     log(f"{file['name']}: OK")
 
 
+# The Launcher's folder in Libs on Windows, where FS-UAE Arcade's shortcut icon goes, next to
+# fs-uae-launcher.exe.
+LAUNCHER_LIBS = "Libs/x86_64-pc-windows-msvc"
+
+
 # --- merging ------------------------------------------------------------------------------------
 
 
@@ -673,9 +681,37 @@ class Merged:
                     info.mtime = member.mtime
                     t.addfile(info, io.BytesIO(member.data))
 
+    def write_zip(self, path: Path) -> None:
+        """Writes a .zip with the files at the top (no top folder), and the folders, in sorted
+        order. (Windows has no symbolic links here; a link would be stored as the file it names.)"""
+        if any(m.kind == "symlink" for _, m in self.members.values()):
+            raise SystemExit(f"{path.name}: symbolic links cannot go in a .zip")
+        dirs = sorted({posixpath.dirname(p) for p in self.paths} - {""})
+        all_dirs = {"/".join(d.split("/")[: i + 1]) for d in dirs for i in range(d.count("/") + 1)}
+        mtime = max(m.mtime for _, m in self.members.values())
+        entries: list[tuple[str, Member | None]] = [(d + "/", None) for d in all_dirs]
+        entries += list(self.members.values())
+
+        def date_time(t: int) -> tuple[int, int, int, int, int, int]:
+            d = datetime.datetime.fromtimestamp(max(t, 315532800), datetime.timezone.utc)
+            return (d.year, d.month, d.day, d.hour, d.minute, d.second)
+
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+            for name, member in sorted(entries, key=lambda e: e[0]):
+                if member is None:
+                    info = zipfile.ZipInfo(name, date_time(mtime))
+                    info.external_attr = (0o40755 << 16) | 0x10
+                    z.writestr(info, b"")
+                else:
+                    info = zipfile.ZipInfo(name, date_time(member.mtime))
+                    info.external_attr = (0o100000 | member.mode) << 16
+                    info.compress_type = zipfile.ZIP_DEFLATED
+                    z.writestr(info, member.data)
+
 
 def merge(manifest: dict[str, Any], platform: str, downloads: Path, now: int) -> Merged:
-    """The components' archives for the platform merged, with Versions.txt."""
+    """The components' archives for the platform merged, with Versions.txt (and on Windows the
+    FS-UAE Arcade shortcut's icon)."""
     merged = Merged(case_insensitive=platform == "windows")
     for key, component in manifest["components"].items():
         file = component["files"][platform]
@@ -686,6 +722,9 @@ def merge(manifest: dict[str, Any], platform: str, downloads: Path, now: int) ->
         log(f"{component['name']} {component['version']}: {file['name']}")
     newline = "\r\n" if platform == "windows" else "\n"
     merged.add_file("Versions.txt", versions_text(manifest, newline).encode(), now)
+    if platform == "windows":
+        icon = (ROOT / "windows" / "fs-uae-arcade.ico").read_bytes()
+        merged.add_file(f"{LAUNCHER_LIBS}/fs-uae-arcade.ico", icon, now)
     return merged
 
 
@@ -703,11 +742,6 @@ def manifest_time(manifest: dict[str, Any]) -> int:
 
 
 # --- windows --------------------------------------------------------------------------------------
-
-# The Launcher's folder in Libs, where FS-UAE Arcade's shortcut icon goes, next to
-# fs-uae-launcher.exe.
-LAUNCHER_LIBS = "Libs/x86_64-pc-windows-msvc"
-
 
 def find_iscc() -> str | None:
     found = shutil.which("ISCC") or shutil.which("iscc")
@@ -736,8 +770,6 @@ def cmd_windows(args: argparse.Namespace) -> None:
     # The installation folder: the components' archives merged, and the suite's own files.
     now = manifest_time(manifest)
     merged = merge(manifest, "windows", Path(args.downloads), now)
-    icon = (ROOT / "windows" / "fs-uae-arcade.ico").read_bytes()
-    merged.add_file(f"{LAUNCHER_LIBS}/fs-uae-arcade.ico", icon, now)
     system = work / "System"
     shutil.rmtree(system, ignore_errors=True)
     merged.write_dir(system)
@@ -746,7 +778,7 @@ def cmd_windows(args: argparse.Namespace) -> None:
     output.mkdir(parents=True, exist_ok=True)
     version = manifest["version"]
     file_version = DEV_TAG if manifest["channel"] == "dev" else version
-    base_name = SUITE_FILES["windows"].format(version=file_version).removesuffix(".exe")
+    base_name = INSTALLER_FILE.format(version=file_version).removesuffix(".exe")
     iss = ROOT / "windows" / "FS-UAE-Suite.iss"
     if args.wine:
         # ISCC under Wine (Linux), with the paths as Windows paths (Z:\...).
@@ -774,18 +806,21 @@ def cmd_windows(args: argparse.Namespace) -> None:
     subprocess.run(command, check=True)
 
 
-# --- linux ----------------------------------------------------------------------------------------
+# --- archives -------------------------------------------------------------------------------------
 
 
-def cmd_linux(args: argparse.Namespace) -> None:
+def cmd_archives(args: argparse.Namespace) -> None:
     manifest = load_manifest(args.manifest)
     output = Path(args.output).resolve()
     output.mkdir(parents=True, exist_ok=True)
     file_version = DEV_TAG if manifest["channel"] == "dev" else manifest["version"]
     for platform in args.platform:
         merged = merge(manifest, platform, Path(args.downloads), manifest_time(manifest))
-        path = output / SUITE_FILES[platform].format(version=file_version)
-        merged.write_tar(path)
+        path = output / ARCHIVE_FILES[platform].format(version=file_version)
+        if platform == "windows":
+            merged.write_zip(path)
+        else:
+            merged.write_tar(path)
         log(f"Made {path} ({len(merged.members)} files)")
 
 
@@ -893,7 +928,7 @@ def main() -> None:
 
     p = sub.add_parser("fetch", help="download the components' files and check them")
     p.add_argument("manifest")
-    p.add_argument("--platform", action="append", choices=list(SUITE_FILES),
+    p.add_argument("--platform", action="append", choices=PLATFORMS,
                    help="a platform (more than one: repeat it; default: windows)")
     p.add_argument("--dir", required=True)
     p.set_defaults(func=cmd_fetch)
@@ -908,13 +943,13 @@ def main() -> None:
     p.add_argument("--wine", action="store_true", help="run ISCC with Wine (needs --iscc)")
     p.set_defaults(func=cmd_windows)
 
-    p = sub.add_parser("linux", help="make the Linux archives")
+    p = sub.add_parser("archives", help="make the archives (.zip for Windows, .tar.xz for Linux)")
     p.add_argument("manifest")
-    p.add_argument("--platform", action="append", choices=LINUX_PLATFORMS, required=True,
-                   help="a Linux platform (more than one: repeat it)")
+    p.add_argument("--platform", action="append", choices=PLATFORMS, required=True,
+                   help="a platform (more than one: repeat it)")
     p.add_argument("--downloads", required=True)
     p.add_argument("--output", required=True)
-    p.set_defaults(func=cmd_linux)
+    p.set_defaults(func=cmd_archives)
 
     p = sub.add_parser("finish", help="add Manifest.json and SHA256SUMS")
     p.add_argument("manifest")

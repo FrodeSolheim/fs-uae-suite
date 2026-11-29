@@ -33,7 +33,7 @@ The bundle has changed when the current bundle has no `Manifest.json`, or when a
 
 ## Files
 
-Every bundle has, besides the Windows installer and the Linux archives (`FS-UAE-Suite_<version>_Linux_x86-64.tar.xz`, `..._Linux_ARM64.tar.xz`):
+Every bundle has, besides the Windows installer and the [archives](Archives.md) (`FS-UAE-Suite_<version>_Windows_x86-64.zip`, `..._Linux_x86-64.tar.xz`, `..._Linux_ARM64.tar.xz`):
 
 - **`Manifest.json`**: what the bundle is made of.
 - **`SHA256SUMS`**: the SHA-256 digest of every file, `Manifest.json` included, after a first line `# FS-UAE Suite <version>` (the same format as the components' `SHA256SUMS`).
@@ -76,7 +76,7 @@ The keys of `components` (`fs-uae-3`, `fs-uae-launcher`, `fs-uae-5`) and of each
 
 1. **check** (Ubuntu) runs `resolve` for each channel and passes on the list of changed channels, and the manifests as an artifact (`manifests`, kept for 7 days). Nothing else runs when no channel has changed, which is what almost every scheduled run does.
 2. **windows** (Windows, one job per changed channel) installs Inno Setup, then runs `fetch` and `windows`, and keeps the installer as an artifact (`bundle-windows-<channel>`).
-3. **linux** (Ubuntu, one job per changed channel) runs `fetch` and `linux` for both architectures, and keeps the archives as an artifact (`bundle-linux-<channel>`).
+3. **archives** (Ubuntu, one job per changed channel) runs `fetch` and `archives` for Windows and both Linux architectures, and keeps the archives as an artifact (`bundle-archives-<channel>`).
 4. **publish** (Ubuntu, one job per changed channel) takes the channel's artifacts, runs `finish` (`Manifest.json` and `SHA256SUMS`) and `publish`. Only in `FrodeSolheim/fs-uae-suite`, and not for pull requests.
 
 | Event | Channels | Published |
@@ -141,10 +141,10 @@ The suite does not use the payload: it checks every component in either case. A 
 - **No release has the files.** If no published release of a component has every file and the flat layout (such as when the file names change), `resolve` makes no release bundle, and the dev channel uses the dev pre-release alone; with no dev pre-release either, `resolve --channel dev` fails.
 - **A component's dev build is from before the flat layout without a top folder.** `suite.py windows` fails ("needs the flat layout without a top folder"), and the next run that finds the bundle changed tries again, once the component has a new dev build.
 - **A shared DLL differs** ("... differs in ... and ..."): FS-UAE 3's and FS-UAE 5's MSYS2 snapshots have different versions of a package they both bundle, or a build changed how it copies or builds a DLL. Update the older snapshot to the same package versions (or both), and keep `extra-libs.sh` the same in both repositories.
-- **One channel's installer or archives fail.** The publish job needs every windows and linux job, so neither channel is published in that run. The next run that finds the channels changed tries again; since nothing was published, that is the next scheduled run.
+- **One channel's installer or archives fail.** The publish job needs every windows and archives job, so neither channel is published in that run. The next run that finds the channels changed tries again; since nothing was published, that is the next scheduled run.
 - **Publishing fails half-way.** The dev pre-release can be left with some new files and some old ones; `Manifest.json` and `SHA256SUMS` then do not match the installer until the next bundle. Run the workflow again with Force for the dev channel.
 
 ## Adding a component or a platform
 
 - A **component** is an entry in `COMPONENTS` in `suite.py`: its release repositories, tag pattern, dev repository, first release with the flat layout, channels and, per platform, the file name, the program at its top and the files to rename. It is merged with the others, so a file with the same path as one of theirs must be identical to it. Each platform's installer must then handle its files (for Windows, the `[InstallDelete]` and `[Icons]` sections of `windows/FS-UAE-Suite.iss`).
-- A **platform** is a key in each component's `files` (such as `linux-x86-64`), a name pattern in `SUITE_FILES`, a `suite.py` command that makes the package (`merge` in `suite.py` merges the components for any platform), and a job in the workflow that runs it, whose artifact is named `bundle-<platform>-<channel>`. `resolve` requires every component to have every platform's file, so a platform can only be added when all components have it.
+- A **platform** is a key in each component's `files` (such as `linux-x86-64`), a name pattern in `ARCHIVE_FILES` (the archives job then makes its archive, if `Merged` can write its format), and for an installer or other package a `suite.py` command (`merge` merges the components for any platform) and a job in the workflow that runs it, whose artifact is named `bundle-<name>-<channel>`. `resolve` requires every component to have every platform's file, so a platform can only be added when all components have it.
