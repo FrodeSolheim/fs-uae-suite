@@ -2,9 +2,9 @@
 ; installed for the current user without administrator rights. Compiled by suite.py windows, which
 ; assembles the files in SourceDir and passes the defines below; see "Docs/Windows installer.md".
 ;
-; It installs over the FS-UAE 3.2.35 installer (FrodeSolheim/fs-uae-3, dist/windows/installer) and
-; the older FS-UAE installers: keep AppId, DefaultDirName, DefaultGroupName, the folders and the
-; shortcut names as they are.
+; It installs over the FS-UAE 3.2.35 installer (made with dist/windows/installer, since removed, in
+; FrodeSolheim/fs-uae-3), the older FS-UAE installers and its own earlier versions: keep AppId,
+; DefaultDirName, DefaultGroupName and the shortcut names as they are.
 
 #ifndef SuiteVersion
   #error SuiteVersion is not defined (ISCC /DSuiteVersion=<version>)
@@ -13,7 +13,7 @@
   #error SuiteVersionInfo is not defined (ISCC /DSuiteVersionInfo=<a.b.c.d>)
 #endif
 #ifndef SourceDir
-  #error SourceDir is not defined (ISCC /DSourceDir=<the assembled System folder>)
+  #error SourceDir is not defined (ISCC /DSourceDir=<the merged installation folder>)
 #endif
 
 [Setup]
@@ -35,7 +35,7 @@ VersionInfoDescription=FS-UAE Suite Setup
 ; updated where it is (the 2.x installers used {localappdata}\fs-uae).
 DefaultDirName={userpf}\FS-UAE
 DefaultGroupName=FS-UAE
-UninstallDisplayIcon={app}\FS-UAE\Windows\x86-64\fs-uae.exe
+UninstallDisplayIcon={app}\FS-UAE-3.exe
 SourceDir={#SourceDir}
 ; Overridden by suite.py (ISCC /O and /F).
 OutputDir=.
@@ -51,14 +51,21 @@ DisableStartupPrompt=yes
 DisableProgramGroupPage=yes
 
 [Files]
-; SourceDir: FS-UAE\ (FS-UAE 3's plugin folder), Launcher\ (FS-UAE Launcher's folder, with
-; fs-uae-arcade.ico in Windows\x86-64) and Versions.txt.
+; SourceDir: FS-UAE 3's and FS-UAE Launcher's folders merged (FS-UAE-3.exe, Launcher.exe, Libs\,
+; Locale\, ...), with fs-uae-arcade.ico in Libs\x86_64-pc-windows-msvc and Versions.txt.
 Source: "*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 
 [InstallDelete]
-; The FS-UAE and Launcher folders are replaced as a whole, so that no files of the previous version
-; are left. The rest are what older installers (2.x and 3.0) put in the folder.
+; Libs, Locale, Resources and Licenses are replaced as a whole, so that no files of the previous
+; version are left (the readmes and Versions.txt go with *.txt below). Plugins, where the user may
+; have put FS-UAE 3's plugins, is left alone. FS-UAE and Launcher are the folders of the 3.2.35
+; installer and the suite's first versions. The rest are what older installers (2.x and 3.0) put in
+; the folder.
 Type: files; Name: "{userprograms}\FS-UAE\FS-UAE Emulator.lnk"
+Type: filesandordirs; Name: "{app}\Libs"
+Type: filesandordirs; Name: "{app}\Locale"
+Type: filesandordirs; Name: "{app}\Resources"
+Type: filesandordirs; Name: "{app}\Licenses"
 Type: filesandordirs; Name: "{app}\FS-UAE"
 Type: filesandordirs; Name: "{app}\Launcher"
 Type: filesandordirs; Name: "{app}\Emulator"
@@ -69,7 +76,6 @@ Type: filesandordirs; Name: "{app}\fsgs"
 Type: filesandordirs; Name: "{app}\fsui"
 Type: filesandordirs; Name: "{app}\game_center"
 Type: filesandordirs; Name: "{app}\imageformats"
-Type: filesandordirs; Name: "{app}\licenses"
 Type: filesandordirs; Name: "{app}\platforms"
 Type: filesandordirs; Name: "{app}\share"
 Type: files; Name: "{app}\cacert.pem"
@@ -87,6 +93,7 @@ Type: files; Name: "{app}\*.zip"
 
 [Icons]
 ; The same names as before, so that an update replaces the shortcuts instead of adding new ones.
-Name: "{group}\FS-UAE"; Filename: "{app}\FS-UAE\Windows\x86-64\fs-uae.exe"
-Name: "{group}\FS-UAE Launcher"; Filename: "{app}\Launcher\Windows\x86-64\fs-uae-launcher.exe"
-Name: "{group}\FS-UAE Arcade"; Filename: "{app}\Launcher\Windows\x86-64\fs-uae-launcher.exe"; Parameters: "--fs-uae-arcade"; IconFilename: "{app}\Launcher\Windows\x86-64\fs-uae-arcade.ico"
+; They start the programs at the top (the proxies), which start the real executables in Libs.
+Name: "{group}\FS-UAE"; Filename: "{app}\FS-UAE-3.exe"
+Name: "{group}\FS-UAE Launcher"; Filename: "{app}\Launcher.exe"
+Name: "{group}\FS-UAE Arcade"; Filename: "{app}\Launcher.exe"; Parameters: "--fs-uae-arcade"; IconFilename: "{app}\Libs\x86_64-pc-windows-msvc\fs-uae-arcade.ico"

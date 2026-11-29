@@ -17,7 +17,7 @@ FS-UAE 5 (`FrodeSolheim/fs-uae`) may be added later, installed next to FS-UAE 3 
 
 There are two channels:
 
-- **Release**: the newest release of each component. A new release bundle is made when any component has a new release, as a draft GitHub Release (`v<version>`) to be checked and published by hand. A newer draft replaces one that was not published.
+- **Release**: the newest release of each component. A new release bundle is made when any component has a new release, as a draft GitHub Release (`v<version>`) to be checked and published by hand. A newer draft replaces one that was not published. The first release bundle needs FS-UAE 3 and FS-UAE Launcher 3.2.36 or newer, which have the layout the suite merges.
 - **Dev**: the newest version of each component, development builds included (in practice, each component's `dev` pre-release). It is made whenever any component has a new development build or release, and replaces the files of this repository's rolling `dev` pre-release, whose download links stay the same (`https://github.com/FrodeSolheim/fs-uae-suite/releases/download/dev/FS-UAE-Suite_dev_Windows_x86-64.exe`).
 
 Every bundle has `Manifest.json` (the suite version, and each component's version, repository, release and file digests) and `SHA256SUMS`, whose first line names the suite version.
@@ -37,7 +37,7 @@ The bundle workflow (`.github/workflows/bundles.yml`) checks the components' rel
 | Format | Status |
 |---|---|
 | Windows installer (Inno Setup), `FS-UAE-Suite_<version>_Windows_x86-64.exe` | First version, see [Windows installer](Docs/Windows%20installer.md) |
-| Generic archives (`.zip` for Windows, `.tar.xz` for Linux) | Planned |
+| Generic archives (`.zip` for Windows, `.tar.xz` for Linux), the components' folders merged as in the installer | Planned |
 | Flatpak | Planned |
 | macOS `.dmg` | Planned, maybe |
 

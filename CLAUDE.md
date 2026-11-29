@@ -10,7 +10,7 @@ FS-UAE Suite bundles FS-UAE 3 and FS-UAE Launcher (with FS-UAE Arcade) into inst
 
 ## Rules
 
-- **The Windows installer's identity never changes**: `AppId=FS-UAE`, per-user installation (`PrivilegesRequired=lowest`), `DefaultDirName`, `DefaultGroupName`, the folder names `FS-UAE` and `Launcher`, and the shortcut names. Changing any of them breaks updating existing installations.
+- **The Windows installer's identity never changes**: `AppId=FS-UAE`, per-user installation (`PrivilegesRequired=lowest`), `DefaultDirName`, `DefaultGroupName` and the shortcut names. Changing any of them breaks updating existing installations. The layout inside the folder may change, when `[InstallDelete]` removes the earlier layout's files (never `Plugins\`) and the shortcuts and `UninstallDisplayIcon` follow.
 - **The workflow never publishes a release**: release bundles are drafts for the maintainer. Only the `dev` pre-release is replaced automatically.
 - **Keep the docs in step** with `suite.py`, the workflow and the installer script when changing them, and the docstring at the top of `suite.py` with its commands.
 - `suite.py` uses only the Python standard library, and runs with Python 3.10 or newer on Linux, macOS and Windows.

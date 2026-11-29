@@ -12,9 +12,10 @@ The steps, in the order the bundle workflow (.github/workflows/bundles.yml) runs
     suite.py fetch <manifest.json> --platform windows --dir <downloads>
         Downloads the components' files for a platform and checks their SHA-256 digests.
     suite.py windows <manifest.json> --downloads <downloads> --work <dir> --output <dir>
-        Assembles the installer's files and compiles the installer with Inno Setup (ISCC), see
-        "Docs/Windows installer.md". --wine runs ISCC with Wine on Linux; --no-compile stops
-        before ISCC.
+        Merges the components' folders into the installation folder (renaming FS-UAE 3's
+        FS-UAE.exe and FS-UAE.txt to FS-UAE-3.exe and FS-UAE-3.txt) and compiles the installer
+        with Inno Setup (ISCC), see "Docs/Windows installer.md". --wine runs ISCC with Wine on
+        Linux; --no-compile stops before ISCC.
     suite.py finish <manifest.json> --dir <output>
         Adds Manifest.json and SHA256SUMS to the output directory.
     suite.py publish <manifest.json> --dir <output>
@@ -40,7 +41,7 @@ import tempfile
 import urllib.request
 import zipfile
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 SUITE_REPO = "FrodeSolheim/fs-uae-suite"
@@ -56,6 +57,21 @@ SUITE_FILES = {
 
 
 @dataclass(frozen=True)
+class Archive:
+    """A component's release file for a platform, and how it goes into the merged folder."""
+
+    # The file name; {version} is the version, or "dev" for the dev pre-release.
+    name: str
+    # The top folder in it; every file is in it.
+    folder: str
+    # The program at the top of the folder (the proxy that starts the real executable in
+    # Libs/<triplet>/), which only the flat layout has.
+    program: str
+    # Files at the top of the folder that get other names in the merged folder.
+    renames: dict[str, str]
+
+
+@dataclass(frozen=True)
 class Component:
     """A program in the suite and where its releases are."""
 
@@ -67,9 +83,11 @@ class Component:
     tag_pattern: str
     # Where the rolling "dev" pre-release is.
     dev_repo: str
-    # Per platform: the release file ({version} is the version, or "dev" for the dev pre-release),
-    # the top folder in it, and the folder it is installed as.
-    files: dict[str, tuple[str, str, str]]
+    # The first release with the flat layout, which the suite needs to merge the components'
+    # folders: older releases are skipped. (The dev pre-release is checked when it is merged.)
+    min_version: str
+    # The release file for each platform.
+    files: dict[str, Archive]
 
 
 COMPONENTS = (
@@ -81,8 +99,16 @@ COMPONENTS = (
         release_repos=("FrodeSolheim/fs-uae-3", "FrodeSolheim/fs-uae"),
         tag_pattern=r"v3\.\d+\.\d+",
         dev_repo="FrodeSolheim/fs-uae-3",
+        min_version="3.2.36",
         files={
-            "windows": ("FS-UAE_{version}_Windows_x86-64.zip", "FS-UAE", "FS-UAE"),
+            # FS-UAE.exe and FS-UAE.txt get FS-UAE 3's name, so that they are not mistaken for
+            # FS-UAE 5's. Nothing depends on their names.
+            "windows": Archive(
+                name="FS-UAE_{version}_Windows_x86-64.zip",
+                folder="FS-UAE",
+                program="FS-UAE.exe",
+                renames={"FS-UAE.exe": "FS-UAE-3.exe", "FS-UAE.txt": "FS-UAE-3.txt"},
+            ),
         },
     ),
     Component(
@@ -91,13 +117,13 @@ COMPONENTS = (
         release_repos=("FrodeSolheim/fs-uae-launcher",),
         tag_pattern=r"v3\.\d+\.\d+",
         dev_repo="FrodeSolheim/fs-uae-launcher",
+        min_version="3.2.36",
         files={
-            # Installed as Launcher, as the FS-UAE 3.2.35 installer did (FS-UAE Launcher finds
-            # FS-UAE in ../FS-UAE either way).
-            "windows": (
-                "FS-UAE-Launcher_{version}_Windows_x86-64.zip",
-                "FS-UAE-Launcher",
-                "Launcher",
+            "windows": Archive(
+                name="FS-UAE-Launcher_{version}_Windows_x86-64.zip",
+                folder="FS-UAE-Launcher",
+                program="Launcher.exe",
+                renames={},
             ),
         },
     ),
@@ -234,8 +260,9 @@ def numeric_version(version: str) -> str:
 # --- resolve --------------------------------------------------------------------------------------
 
 
-def resolve_release(component: Component) -> dict[str, Any]:
-    """The newest published (not pre-release) release of the component that has every file."""
+def resolve_release(component: Component) -> dict[str, Any] | None:
+    """The newest published (not pre-release) release of the component that has every file and
+    the flat layout (min_version or newer), or None."""
     best: dict[str, Any] | None = None
     for repo in component.release_repos:
         for release in releases(repo):
@@ -245,13 +272,13 @@ def resolve_release(component: Component) -> dict[str, Any]:
             if not re.fullmatch(component.tag_pattern, tag):
                 continue
             version = tag.removeprefix("v")
-            names = [f.format(version=version) for f, _, _ in component.files.values()]
+            if version_key(version) < version_key(component.min_version):
+                continue
+            names = [a.name.format(version=version) for a in component.files.values()]
             if not all(asset_named(release, n) for n in names):
                 continue
             if best is None or version_key(version) > version_key(best["version"]):
                 best = {"version": version, "repo": repo, "tag": tag, "release": release}
-    if best is None:
-        raise SystemExit(f"No release found for {component.name}")
     return best
 
 
@@ -276,8 +303,8 @@ def component_entry(component: Component, found: dict[str, Any]) -> dict[str, An
     if sums_asset is not None:
         _, sums = parse_sums(read_asset(sums_asset).decode())
     files = {}
-    for platform, (pattern, folder, install_folder) in component.files.items():
-        name = pattern.format(version=file_version)
+    for platform, archive in component.files.items():
+        name = archive.name.format(version=file_version)
         asset = asset_named(release, name)
         if asset is None:
             raise SystemExit(f"{found['repo']} {found['tag']} has no {name}")
@@ -285,8 +312,9 @@ def component_entry(component: Component, found: dict[str, Any]) -> dict[str, An
             "name": name,
             "url": asset["browser_download_url"],
             "sha256": asset_digest(asset, sums),
-            "folder": folder,
-            "install_folder": install_folder,
+            "folder": archive.folder,
+            "program": archive.program,
+            "renames": archive.renames,
         }
     return {
         "name": component.name,
@@ -321,14 +349,25 @@ def bundle_contents(manifest: dict[str, Any]) -> dict[str, Any]:
 def cmd_resolve(args: argparse.Namespace) -> None:
     now = datetime.datetime.now(datetime.timezone.utc)
     components = {}
+    missing = []
     for component in COMPONENTS:
         found = resolve_release(component)
         if args.channel == "dev":
             dev = resolve_dev(component)
-            if dev and version_key(dev["version"]) > version_key(found["version"]):
+            if dev is not None and (
+                found is None or version_key(dev["version"]) > version_key(found["version"])
+            ):
                 found = dev
+        if found is None:
+            missing.append(component)
+            log(f"{component.name}: no release with the flat layout ({component.min_version} or "
+                "newer)")
+            continue
         components[component.key] = component_entry(component, found)
         log(f"{component.name}: {found['version']} ({found['repo']} {found['tag']})")
+    if missing and (args.channel == "dev" or args.force):
+        raise SystemExit(f"No {args.channel} bundle without "
+                         + " and ".join(c.name for c in missing))
 
     suite_releases = releases(SUITE_REPO)
     if args.channel == "dev":
@@ -342,6 +381,15 @@ def cmd_resolve(args: argparse.Namespace) -> None:
         "created": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "components": components,
     }
+
+    if missing:
+        # Until every component has a release with the flat layout, there is no release bundle.
+        manifest["changed"] = False
+        manifest["missing"] = [c.key for c in missing]
+        log(f"Suite {args.channel} bundle: none until there are releases of "
+            + " and ".join(f"{c.name} {c.min_version}" for c in missing) + " or newer")
+        write_resolved(args, manifest)
+        return
 
     current = current_suite_bundle(args.channel, suite_releases)
     previous = None
@@ -358,12 +406,16 @@ def cmd_resolve(args: argparse.Namespace) -> None:
     log(f"Suite {args.channel} bundle {version}: {'changed' if changed else 'unchanged'}"
         + (f" (current: {previous['version']})" if previous else " (no current bundle)"))
 
+    write_resolved(args, manifest)
+
+
+def write_resolved(args: argparse.Namespace, manifest: dict[str, Any]) -> None:
     Path(args.output).write_text(json.dumps(manifest, indent=2) + "\n")
     github_output = os.environ.get("GITHUB_OUTPUT")
     if args.github_output and github_output:
         with open(github_output, "a") as f:
-            f.write(f"changed={'true' if changed else 'false'}\n")
-            f.write(f"version={version}\n")
+            f.write(f"changed={'true' if manifest['changed'] else 'false'}\n")
+            f.write(f"version={manifest['version']}\n")
 
 
 # --- fetch ----------------------------------------------------------------------------------------
@@ -404,22 +456,61 @@ def cmd_fetch(args: argparse.Namespace) -> None:
 # --- windows --------------------------------------------------------------------------------------
 
 
-def extract_folder(archive: Path, folder: str, dest: Path) -> None:
-    """Extracts the archive's top folder as dest, refusing paths that would end up elsewhere."""
-    tmp = dest.parent / f".extract-{dest.name}"
-    shutil.rmtree(tmp, ignore_errors=True)
+# The Launcher's folder in Libs, where FS-UAE Arcade's shortcut icon goes, next to
+# fs-uae-launcher.exe.
+LAUNCHER_LIBS = "Libs/x86_64-pc-windows-msvc"
+
+
+def merge_archive(archive: Path, file: dict[str, Any], dest: Path, owners: dict[str, str]) -> None:
+    """Extracts the files in the archive's top folder into dest, giving the top-level files in
+    file["renames"] their new names. Fails on a path that would end up outside dest, a file outside
+    the top folder, an archive without file["program"] at the top (not the flat layout), and a file
+    that is already in dest. owners has the files in dest so far, by their case-folded paths
+    (Windows paths are case-insensitive), and the archive each came from."""
+    folder, renames = file["folder"], file["renames"]
     with zipfile.ZipFile(archive) as z:
-        for name in z.namelist():
-            parts = Path(name).parts
-            if name.startswith(("/", "\\")) or ".." in parts or ":" in name:
+        members = []
+        for info in z.infolist():
+            name = info.filename
+            parts = PurePosixPath(name).parts
+            if name.startswith("/") or "\\" in name or ":" in name or ".." in parts:
                 raise SystemExit(f"{archive.name}: unsafe path {name}")
             if not parts or parts[0] != folder:
                 raise SystemExit(f"{archive.name}: {name} is not in {folder}/")
-        z.extractall(tmp)
-    if dest.exists():
-        shutil.rmtree(dest)
-    (tmp / folder).rename(dest)
-    shutil.rmtree(tmp)
+            if not info.is_dir() and len(parts) > 1:
+                members.append((info, parts[1:]))
+        top = {parts[0] for _, parts in members if len(parts) == 1}
+        if file["program"] not in top:
+            raise SystemExit(f"{archive.name}: no {folder}/{file['program']}; FS-UAE Suite needs "
+                             "the flat layout (3.2.36 or newer)")
+        for old in renames:
+            if old not in top:
+                raise SystemExit(f"{archive.name}: no {folder}/{old} to rename")
+        for info, parts in members:
+            if len(parts) == 1:
+                parts = (renames.get(parts[0], parts[0]),)
+            path = "/".join(parts)
+            owner = owners.get(path.casefold())
+            if owner == archive.name:
+                raise SystemExit(f"{archive.name}: {path} is in it twice (after renaming)")
+            if owner is not None:
+                raise SystemExit(f"{path} is in both {owner} and {archive.name}")
+            owners[path.casefold()] = archive.name
+            target = dest.joinpath(*parts)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with z.open(info) as f, target.open("wb") as out:
+                shutil.copyfileobj(f, out, 1024 * 1024)
+
+
+def add_file(dest: Path, path: str, data: bytes, owners: dict[str, str]) -> None:
+    """Adds one of the suite's own files to the merged folder (failing if a component has it)."""
+    if path.casefold() in owners:
+        raise SystemExit(f"{path} is in {owners[path.casefold()]}, and is one of the suite's files")
+    owners[path.casefold()] = SUITE_NAME
+    target = dest / path
+    if not target.parent.is_dir():
+        raise SystemExit(f"No {target.parent.relative_to(dest)} folder for {path}")
+    target.write_bytes(data)
 
 
 def versions_text(manifest: dict[str, Any]) -> str:
@@ -453,21 +544,22 @@ def winepath(path: Path) -> str:
 def cmd_windows(args: argparse.Namespace) -> None:
     manifest = load_manifest(args.manifest)
     work = Path(args.work).resolve()
+    # The installation folder: the components' folders merged, and the suite's own files.
     system = work / "System"
     shutil.rmtree(system, ignore_errors=True)
     system.mkdir(parents=True)
     downloads = Path(args.downloads)
+    owners: dict[str, str] = {}
     for key, component in manifest["components"].items():
         file = component["files"]["windows"]
         archive = downloads / key / file["name"]
         if sha256_file(archive) != file["sha256"]:
             raise SystemExit(f"{archive}: wrong SHA-256 (run fetch again)")
-        extract_folder(archive, file["folder"], system / file["install_folder"])
-        log(f"{component['name']} {component['version']} -> System/{file['install_folder']}")
-    # FS-UAE Arcade's shortcut icon, next to fs-uae-launcher.exe as before.
-    shutil.copy2(ROOT / "windows" / "fs-uae-arcade.ico",
-                 system / "Launcher" / "Windows" / "x86-64" / "fs-uae-arcade.ico")
-    (system / "Versions.txt").write_bytes(versions_text(manifest).encode())
+        merge_archive(archive, file, system, owners)
+        log(f"{component['name']} {component['version']}: {file['folder']}/ -> System/")
+    add_file(system, f"{LAUNCHER_LIBS}/fs-uae-arcade.ico",
+             (ROOT / "windows" / "fs-uae-arcade.ico").read_bytes(), owners)
+    add_file(system, "Versions.txt", versions_text(manifest).encode(), owners)
 
     output = Path(args.output).resolve()
     output.mkdir(parents=True, exist_ok=True)
