@@ -33,10 +33,10 @@ FS-UAE 3, FS-UAE Launcher (3.2.36 and newer) and FS-UAE 5 have the same flat lay
 
 ```
 %LOCALAPPDATA%\Programs\FS-UAE\
-    FS-UAE-3.exe                    FS-UAE 3's proxy (FS-UAE.exe in its zip), starts Libs\x86_64-w64-mingw32\fs-uae-3.exe
+    FS-UAE-3.exe                    FS-UAE 3's proxy, starts Libs\x86_64-w64-mingw32\fs-uae-3.exe
     Launcher.exe                    FS-UAE Launcher's proxy, starts Libs\x86_64-pc-windows-msvc\fs-uae-launcher.exe
     FS-UAE.exe                      FS-UAE 5's proxy (dev bundle), starts Libs\x86_64-w64-mingw32\FS-UAE.exe
-    FS-UAE-3.txt, Launcher.txt      The readmes (FS-UAE 3's is FS-UAE.txt in its zip)
+    FS-UAE-3.txt, Launcher.txt      The readmes
     FS-UAE.txt                      FS-UAE 5's readme (README.txt in its zip)
     Libs\x86_64-w64-mingw32\        FS-UAE 3: fs-uae-3.exe, fs-uae-device-helper.exe, fs-uae.dat and its DLLs;
                                     FS-UAE 5: FS-UAE.exe, its DLLs and its Python home (lib\)
@@ -51,16 +51,16 @@ FS-UAE 3, FS-UAE Launcher (3.2.36 and newer) and FS-UAE 5 have the same flat lay
     unins000.exe, unins000.dat      Inno Setup's uninstaller
 ```
 
-FS-UAE Launcher finds FS-UAE 3 in its own installation, `fs-uae-3.exe` in `Libs\x86_64-w64-mingw32\` next to its own folder in `Libs` (`fsgs/plugins/pluginexecutablefinder.py`), so the two must be installed together. It looks for `fs-uae-3.exe` before `fs-uae.exe`, so it starts FS-UAE 3 although FS-UAE 5's `FS-UAE.exe` is in the same folder. FS-UAE 3's `FS-UAE.exe` and `FS-UAE.txt` are renamed `FS-UAE-3.exe` and `FS-UAE-3.txt`, so that they are not mistaken for FS-UAE 5's, which has `FS-UAE.exe` at the top; the proxy starts a fixed path relative to its own folder, and nothing looks for it by name. FS-UAE 3 and FS-UAE 5 share `Libs\x86_64-w64-mingw32\`, and the DLLs both bundle are installed once: they must be identical, which `suite.py` checks (see "Shared files are identical" in [Bundle workflow](Bundle%20workflow.md)). FS-UAE 3 loads its plugins from the base directory (`Documents\FS-UAE\Plugins`) and then from `Plugins\` here. `fs-uae-arcade.ico` (from `windows/`) is the FS-UAE Arcade shortcut's icon, next to `fs-uae-launcher.exe` as before.
+FS-UAE Launcher finds FS-UAE 3 in its own installation, `fs-uae-3.exe` in `Libs\x86_64-w64-mingw32\` next to its own folder in `Libs` (`fsgs/plugins/pluginexecutablefinder.py`), so the two must be installed together. It looks for `fs-uae-3.exe` before `fs-uae.exe`, so it starts FS-UAE 3 although FS-UAE 5's `FS-UAE.exe` is in the same folder. FS-UAE 3's proxy and readme are `FS-UAE-3.exe` and `FS-UAE-3.txt` in its own zip, so that they are not mistaken for FS-UAE 5's, which has `FS-UAE.exe` at the top. FS-UAE 3 and FS-UAE 5 share `Libs\x86_64-w64-mingw32\`, and the DLLs both bundle are installed once: they must be identical, which `suite.py` checks (see "Shared files are identical" in [Bundle workflow](Bundle%20workflow.md)). FS-UAE 3 loads its plugins from the base directory (`Documents\FS-UAE\Plugins`) and then from `Plugins\` here. `fs-uae-arcade.ico` (from `windows/`) is the FS-UAE Arcade shortcut's icon, next to `fs-uae-launcher.exe` as before.
 
-Unpacking FS-UAE 3's and FS-UAE Launcher's zips into one folder by hand gives the same layout, without the renames. (FS-UAE 5's does not go there by hand: it has `FS-UAE.exe` at the top too.)
+Unpacking FS-UAE 3's and FS-UAE Launcher's zips into one folder by hand gives the same layout. (FS-UAE 5's does not go there by hand: it has `FS-UAE.exe` at the top too.)
 
 ## How it is made
 
 `suite.py windows <manifest>`:
 
 1. Checks the components' zips (downloaded by `suite.py fetch`) against the digests in the manifest.
-2. Extracts each zip into `<work>/System`, renaming FS-UAE 3's `FS-UAE.exe` and `FS-UAE.txt` and FS-UAE 5's `README.txt` (`renames` in `COMPONENTS`), and adds `fs-uae-arcade.ico` and `Versions.txt`. A file in more than one zip (compared without case, as Windows does) is extracted once if the copies are identical; it fails if they differ, if a path would end up outside the folder, and if a zip does not have the flat layout without a top folder (no `FS-UAE.exe` or `Launcher.exe` at the top: a component older than 3.2.36, or a dev build from before the change).
+2. Extracts each zip into `<work>/System`, renaming FS-UAE 5's `README.txt` to `FS-UAE.txt` (`renames` in `COMPONENTS`), and adds `fs-uae-arcade.ico` and `Versions.txt`. A file in more than one zip (compared without case, as Windows does) is extracted once if the copies are identical; it fails if they differ, if a path would end up outside the folder, and if a zip does not have the flat layout without a top folder (no `FS-UAE-3.exe`, `Launcher.exe` or `FS-UAE.exe` at the top: a component older than 3.2.36, or a dev build from before the change).
 3. Runs ISCC with the defines `SuiteVersion` (`AppVersion`), `SuiteVersionInfo` (the file version, numeric: `26.11.28` is `26.11.28.0`, `26.11.28-dev.1530` is `26.11.28.1530`) and `SourceDir` (the assembled folder), and the output folder and file name (`/O`, `/F`). A dev bundle's file is `FS-UAE-Suite_dev_Windows_x86-64.exe`.
 
 The bundle workflow does this on a `windows-2025` runner, with Inno Setup 6.7.4 downloaded from its GitHub releases (`jrsoftware/issrc`), checked against a pinned SHA-256 digest and installed for the run.

@@ -13,9 +13,8 @@ The steps, in the order the bundle workflow (.github/workflows/bundles.yml) runs
         Downloads the components' files for the platforms (windows, linux-x86-64, linux-arm64)
         and checks their SHA-256 digests.
     suite.py windows <manifest.json> --downloads <downloads> --work <dir> --output <dir>
-        Merges the components' archives into the installation folder (renaming FS-UAE 3's
-        FS-UAE.exe and FS-UAE.txt to FS-UAE-3.exe and FS-UAE-3.txt, and FS-UAE 5's README.txt to
-        FS-UAE.txt) and compiles the installer with Inno Setup (ISCC), see
+        Merges the components' archives into the installation folder (renaming FS-UAE 5's
+        README.txt to FS-UAE.txt) and compiles the installer with Inno Setup (ISCC), see
         "Docs/Windows installer.md". --wine runs ISCC with Wine on Linux; --no-compile stops
         before ISCC.
     suite.py archives <manifest.json> --platform <platform> [--platform ...]
@@ -116,18 +115,18 @@ COMPONENTS = (
         dev_repo="FrodeSolheim/fs-uae-3",
         min_version="3.2.36",
         files={
-            # FS-UAE.exe and FS-UAE.txt get FS-UAE 3's name, so that they are not mistaken for
-            # FS-UAE 5's. Nothing depends on their names.
+            # The program and the readme are FS-UAE-3(.exe) and FS-UAE-3.txt, so that they are not
+            # mistaken for FS-UAE 5's.
             "windows": Archive(
                 name="FS-UAE_{version}_Windows_x86-64.zip",
-                program="FS-UAE.exe",
-                renames={"FS-UAE.exe": "FS-UAE-3.exe", "FS-UAE.txt": "FS-UAE-3.txt"},
+                program="FS-UAE-3.exe",
+                renames={},
             ),
             **{
                 platform: Archive(
                     name=f"FS-UAE_{{version}}_Linux_{arch}.tar.xz",
-                    program="FS-UAE",
-                    renames={"FS-UAE": "FS-UAE-3", "FS-UAE.txt": "FS-UAE-3.txt"},
+                    program="FS-UAE-3",
+                    renames={},
                 )
                 for platform, arch in (("linux-x86-64", "x86-64"), ("linux-arm64", "ARM64"))
             },
@@ -617,8 +616,8 @@ class Merged:
         members = read_archive(archive)
         top = {path for path, _ in members if "/" not in path}
         if file["program"] not in top:
-            raise SystemExit(f"{archive.name}: no {file['program']} at the top; FS-UAE Suite needs "
-                             "the flat layout without a top folder")
+            raise SystemExit(f"{archive.name}: no {file['program']} at the top (an older build, or "
+                             "not the flat layout without a top folder)")
         for path, member in members:
             if "/" not in path:
                 path = file["renames"].get(path, path)
