@@ -166,13 +166,13 @@ COMPONENTS = (
             # Its program is FS-UAE.exe; its readme gets the program's name, as FS-UAE 3's and
             # FS-UAE Launcher's have (FS-UAE 5's dist may rename it so itself).
             "windows": Archive(
-                name="FS-UAE-{version}-x86_64-w64-mingw32.zip",
+                name="FS-UAE_{version}_x86_64-w64-mingw32.zip",
                 program="FS-UAE.exe",
                 renames={"README.txt": "FS-UAE.txt"},
             ),
             **{
                 platform: Archive(
-                    name=f"FS-UAE-{{version}}-{triplet}.tar.xz",
+                    name=f"FS-UAE_{{version}}_{triplet}.tar.xz",
                     program="FS-UAE",
                     renames={"README.txt": "FS-UAE.txt"},
                 )
