@@ -36,7 +36,7 @@ VersionInfoDescription=FS-UAE Suite Setup
 ; updated where it is (the 2.x installers used {localappdata}\fs-uae).
 DefaultDirName={userpf}\FS-UAE
 DefaultGroupName=FS-UAE
-UninstallDisplayIcon={app}\FS-UAE-3.exe
+UninstallDisplayIcon={app}\Libs\x86_64-w64-mingw32\fs-uae-3.exe
 SourceDir={#SourceDir}
 ; Overridden by suite.py (ISCC /O and /F).
 OutputDir=.
@@ -98,14 +98,31 @@ Type: files; Name: "{app}\*.pyd"
 Type: files; Name: "{app}\*.txt"
 Type: files; Name: "{app}\*.zip"
 
+; The real executables in Libs, which the shortcuts below start (the components' layout puts them
+; there). Checked here, so that a component that moves its executable fails the build instead of
+; giving a broken shortcut. (Forward slashes, which Windows takes, keep backslashes out of ISPP's
+; strings.)
+#if !FileExists(AddBackslash(SourceDir) + "Libs/x86_64-w64-mingw32/fs-uae-3.exe")
+  #error The FS-UAE 3 executable Libs\x86_64-w64-mingw32\fs-uae-3.exe is not in the assembled folder
+#endif
+#if !FileExists(AddBackslash(SourceDir) + "Libs/x86_64-pc-windows-msvc/fs-uae-launcher.exe")
+  #error The FS-UAE Launcher executable Libs\x86_64-pc-windows-msvc\fs-uae-launcher.exe is not in the assembled folder
+#endif
+#if FileExists(AddBackslash(SourceDir) + "FS-UAE.exe") && !FileExists(AddBackslash(SourceDir) + "Libs/x86_64-w64-mingw32/FS-UAE.exe")
+  #error The FS-UAE 5 executable Libs\x86_64-w64-mingw32\FS-UAE.exe is not in the assembled folder
+#endif
+
 [Icons]
 ; The same names as before (except FS-UAE 3's, which was FS-UAE, now FS-UAE 5's), so that an update
-; replaces the shortcuts instead of adding new ones. They start the programs at the top (the
-; proxies), which start the real executables in Libs.
-Name: "{group}\FS-UAE 3"; Filename: "{app}\FS-UAE-3.exe"
+; replaces the shortcuts instead of adding new ones. They start the real executables in Libs, not
+; the proxies at the top (FS-UAE-3.exe, Launcher.exe and FS-UAE.exe, which stay for starting the
+; programs from the folder): the programs set no AppUserModelID, so Windows groups taskbar buttons
+; by executable, and a shortcut to a proxy pinned to the taskbar got a second button for the real
+; executable's window. The working folder is the installation's, whatever the executable's folder.
+Name: "{group}\FS-UAE 3"; Filename: "{app}\Libs\x86_64-w64-mingw32\fs-uae-3.exe"; WorkingDir: "{app}"
 #if FileExists(AddBackslash(SourceDir) + "FS-UAE.exe")
 ; FS-UAE 5, in the dev bundle.
-Name: "{group}\FS-UAE"; Filename: "{app}\FS-UAE.exe"
+Name: "{group}\FS-UAE"; Filename: "{app}\Libs\x86_64-w64-mingw32\FS-UAE.exe"; WorkingDir: "{app}"
 #endif
-Name: "{group}\FS-UAE Launcher"; Filename: "{app}\Launcher.exe"
-Name: "{group}\FS-UAE Arcade"; Filename: "{app}\Launcher.exe"; Parameters: "--fs-uae-arcade"; IconFilename: "{app}\Libs\x86_64-pc-windows-msvc\fs-uae-arcade.ico"
+Name: "{group}\FS-UAE Launcher"; Filename: "{app}\Libs\x86_64-pc-windows-msvc\fs-uae-launcher.exe"; WorkingDir: "{app}"
+Name: "{group}\FS-UAE Arcade"; Filename: "{app}\Libs\x86_64-pc-windows-msvc\fs-uae-launcher.exe"; Parameters: "--fs-uae-arcade"; WorkingDir: "{app}"; IconFilename: "{app}\Libs\x86_64-pc-windows-msvc\fs-uae-arcade.ico"
